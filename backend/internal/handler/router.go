@@ -111,7 +111,7 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	branches := v1.Group("/branches", middleware.AuthMiddleware(d.AuthSvc))
 	{
 		branches.GET("",
-			middleware.RequireRoles(domain.RoleSuperAdmin, domain.RoleBranchAdmin),
+			middleware.RequireRoles(domain.RoleSuperAdmin, domain.RoleBranchAdmin, domain.RoleCounterStaff),
 			d.Branches.List,
 		)
 		branches.POST("",
@@ -119,7 +119,7 @@ func NewRouter(d RouterDeps) *gin.Engine {
 			d.Branches.Create,
 		)
 		branches.GET("/:branchId",
-			middleware.RequireRoles(domain.RoleSuperAdmin, domain.RoleBranchAdmin),
+			middleware.RequireRoles(domain.RoleSuperAdmin, domain.RoleBranchAdmin, domain.RoleCounterStaff),
 			middleware.BranchScopeMiddleware("branchId"),
 			d.Branches.GetByID,
 		)
