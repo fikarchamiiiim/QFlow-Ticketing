@@ -249,12 +249,8 @@ func validateTimeWindow(openStr, closeStr string) (string, string, error) {
 	if err != nil {
 		return "", "", domain.ErrValidation("invalid close_time format (use HH:MM or HH:MM:SS)", map[string]any{"field": "close_time"})
 	}
-	if !closeT.After(openT) {
-		return "", "", domain.ErrValidation("close_time must be after open_time", map[string]any{
-			"open_time":  openT.Format("15:04:05"),
-			"close_time": closeT.Format("15:04:05"),
-		})
-	}
+	// Equal open_time and close_time represents 24-hour operation;
+	// close_time < open_time represents an overnight shift.
 	return openT.Format("15:04:05"), closeT.Format("15:04:05"), nil
 }
 

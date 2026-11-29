@@ -206,10 +206,10 @@ func TestServiceCatalogService_ValidationAndIsolation(t *testing.T) {
 			in:       CreateServiceInput{Code: "poli_umum", Name: "Poli Umum", Prefix: "b", OpenTime: "08:00", CloseTime: "16:00"},
 		},
 		{
-			name:     "reject close_time <= open_time",
+			name:     "reject invalid time format",
 			actor:    adminA,
 			branchID: branchA.ID,
-			in:       CreateServiceInput{Code: "POLI_GIGI", Name: "Poli Gigi", Prefix: "C", OpenTime: "17:00", CloseTime: "08:00"},
+			in:       CreateServiceInput{Code: "POLI_GIGI", Name: "Poli Gigi", Prefix: "C", OpenTime: "25:00", CloseTime: "08:00"},
 			wantCode: domain.ErrCodeValidation,
 		},
 		{
@@ -246,6 +246,19 @@ func TestServiceCatalogService_ValidationAndIsolation(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("allow 24h and overnight hours", func(t *testing.T) {
+		if _, err := svc.Create(context.Background(), adminA, branchA.ID, CreateServiceInput{
+			Code: "IGD_24H", Name: "IGD 24 Jam", Prefix: "G", OpenTime: "08:00", CloseTime: "08:00",
+		}); err != nil {
+			t.Fatalf("expected 24h hours to succeed, got %v", err)
+		}
+		if _, err := svc.Create(context.Background(), adminA, branchA.ID, CreateServiceInput{
+			Code: "NIGHT_SHIFT", Name: "Shift Malam", Prefix: "N", OpenTime: "22:00", CloseTime: "06:00",
+		}); err != nil {
+			t.Fatalf("expected overnight hours to succeed, got %v", err)
+		}
+	})
 }
 
 func TestBranchService_InvalidTimezone(t *testing.T) {

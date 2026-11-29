@@ -66,6 +66,7 @@ func SelectPriorityOrder(priorityStreak, ratioLimit int) (domain.TicketPriority,
 }
 
 // IsServiceOpenAt checks whether localNow falls within [openTimeStr, closeTimeStr).
+// Equal open and close times represent 24-hour operation; close < open represents an overnight window.
 func IsServiceOpenAt(localNow time.Time, openTimeStr, closeTimeStr string) bool {
 	openT, err := parseClockTime(openTimeStr)
 	if err != nil {
@@ -78,6 +79,12 @@ func IsServiceOpenAt(localNow time.Time, openTimeStr, closeTimeStr string) bool 
 	curSecs := localNow.Hour()*3600 + localNow.Minute()*60 + localNow.Second()
 	openSecs := openT.Hour()*3600 + openT.Minute()*60 + openT.Second()
 	closeSecs := closeT.Hour()*3600 + closeT.Minute()*60 + closeT.Second()
+	if openSecs == closeSecs {
+		return true
+	}
+	if closeSecs < openSecs {
+		return curSecs >= openSecs || curSecs < closeSecs
+	}
 	return curSecs >= openSecs && curSecs < closeSecs
 }
 

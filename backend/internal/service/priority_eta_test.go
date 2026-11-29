@@ -81,6 +81,11 @@ func TestIsServiceOpenAt(t *testing.T) {
 		{name: "midday open", hour: 12, min: 30, open: "07:00:00", close: "17:00:00", want: true},
 		{name: "at closing boundary", hour: 17, min: 0, open: "07:00:00", close: "17:00:00", want: false},
 		{name: "before opening", hour: 6, min: 59, open: "07:00:00", close: "17:00:00", want: false},
+		{name: "24h operation same open/close", hour: 23, min: 59, open: "08:00:00", close: "08:00:00", want: true},
+		{name: "24h operation midnight", hour: 0, min: 0, open: "00:00:00", close: "00:00:00", want: true},
+		{name: "overnight open after start", hour: 23, min: 30, open: "22:00:00", close: "06:00:00", want: true},
+		{name: "overnight open before end", hour: 5, min: 30, open: "22:00:00", close: "06:00:00", want: true},
+		{name: "overnight closed midday", hour: 12, min: 0, open: "22:00:00", close: "06:00:00", want: false},
 	}
 
 	for _, tc := range tests {
