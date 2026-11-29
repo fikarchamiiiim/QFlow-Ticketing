@@ -1,0 +1,484 @@
+openapi: 3.0.3
+info:
+  title: QFlow — Real-Time Queue & Smart Ticketing API
+  version: 1.0.0
+  description: |
+    Multi-branch real-time queue & smart ticketing REST API with atomic daily numbering,
+    Weighted Fair Queuing (2:1 anti-starvation), multi-stage patient journey tracking,
+    Gorilla WebSocket handshake tickets, MQTT IoT device management, and SLA analytics.
+servers:
+  - url: http://localhost:8080
+    description: Local Development Server
+tags:
+  - name: Health & Docs
+  - name: Auth & WebSocket
+  - name: Master Data
+  - name: Kiosk & Public Tracker
+  - name: Counter & Ticket Lifecycle
+  - name: IoT Devices
+  - name: Analytics
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    DeviceToken:
+      type: apiKey
+      in: header
+      name: X-Device-Token
+paths:
+  /healthz:
+    get:
+      tags: [Health & Docs]
+      summary: Liveness probe
+      responses:
+        "200": { description: OK }
+  /readyz:
+    get:
+      tags: [Health & Docs]
+      summary: Readiness probe (PostgreSQL, Redis, MQTT)
+      responses:
+        "200": { description: Ready }
+        "503": { description: Dependency unavailable }
+  /metrics:
+    get:
+      tags: [Health & Docs]
+      summary: Prometheus metrics endpoint
+      responses:
+        "200": { description: Prometheus exposition format }
+  /api/v1/auth/login:
+    post:
+      tags: [Auth & WebSocket]
+      summary: Authenticate staff or admin user
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, example: admin_pusat }
+                password: { type: string, example: Password123! }
+      responses:
+        "200": { description: Access token issued + HttpOnly refresh cookie }
+        "401": { description: Invalid credentials }
+  /api/v1/auth/refresh:
+    post:
+      tags: [Auth & WebSocket]
+      summary: Rotate refresh cookie and issue new access token
+      responses:
+        "200": { description: Token refreshed }
+        "401": { description: Missing, expired, or revoked refresh token }
+  /api/v1/auth/logout:
+    post:
+      tags: [Auth & WebSocket]
+      summary: Revoke refresh token in Redis
+      responses:
+        "200": { description: Logged out }
+  /api/v1/auth/me:
+    get:
+      tags: [Auth & WebSocket]
+      security: [{ BearerAuth: [] }]
+      summary: Get current authenticated user
+      responses:
+        "200": { description: User profile }
+  /api/v1/ws/ticket:
+    post:
+      tags: [Auth & WebSocket]
+      summary: Issue single-use WebSocket handshake ticket (TTL 30s)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope]
+              properties:
+                scope: { type: string, enum: [display, staff, counter, journey] }
+                branch_id: { type: string, format: uuid }
+                branch_code: { type: string }
+                counter_id: { type: string, format: uuid }
+                tracking_token: { type: string }
+      responses:
+        "200": { description: Single-use ticket generated }
+  /api/v1/branches:
+    get:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: List accessible branches
+      responses:
+        "200": { description: Branch list }
+    post:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: Create branch (super_admin)
+      responses:
+        "201": { description: Branch created }
+  /api/v1/branches/{branchId}:
+    get:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: Get branch details
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Branch detail }
+        "403": { description: Cross-branch access forbidden }
+    patch:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: Update branch configuration
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Branch updated }
+  /api/v1/branches/{branchId}/services:
+    get:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }, { DeviceToken: [] }]
+      summary: List services in a branch
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Service list }
+    post:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: Create service in a branch
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201": { description: Service created }
+  /api/v1/services/{serviceId}:
+    patch:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: Update service
+      parameters:
+        - name: serviceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Service updated }
+    delete:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: Deactivate service
+      parameters:
+        - name: serviceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Service deactivated }
+  /api/v1/branches/{branchId}/counters:
+    get:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: List counters in a branch
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Counter list }
+    post:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: Create counter with service mappings
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201": { description: Counter created }
+  /api/v1/counters/{counterId}:
+    patch:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: Update counter or toggle status (OPEN/PAUSED/CLOSED)
+      parameters:
+        - name: counterId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Counter updated }
+  /api/v1/users:
+    get:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: List staff and admin users
+      responses:
+        "200": { description: User list }
+    post:
+      tags: [Master Data]
+      security: [{ BearerAuth: [] }]
+      summary: Create staff or branch admin user
+      responses:
+        "201": { description: User created }
+  /api/v1/kiosk/{branchCode}/menu:
+    get:
+      tags: [Kiosk & Public Tracker]
+      summary: Get Kiosk service menu with operating status and ETA
+      parameters:
+        - name: branchCode
+          in: path
+          required: true
+          schema: { type: string, example: RS-PUSAT }
+      responses:
+        "200": { description: Kiosk menu }
+  /api/v1/kiosk/{branchCode}/tickets:
+    post:
+      tags: [Kiosk & Public Tracker]
+      security: [{ DeviceToken: [] }, { BearerAuth: [] }]
+      summary: Issue queue ticket atomically (supports Idempotency-Key & rate limit 30/min)
+      parameters:
+        - name: branchCode
+          in: path
+          required: true
+          schema: { type: string, example: RS-PUSAT }
+        - name: Idempotency-Key
+          in: header
+          required: false
+          schema: { type: string }
+      responses:
+        "201": { description: Ticket issued }
+        "422": { description: Branch or service closed }
+        "429": { description: Rate limit exceeded }
+  /api/v1/display/{branchCode}/snapshot:
+    get:
+      tags: [Kiosk & Public Tracker]
+      security: [{ DeviceToken: [] }, { BearerAuth: [] }]
+      summary: Get live display & workstation snapshot
+      parameters:
+        - name: branchCode
+          in: path
+          required: true
+          schema: { type: string, example: RS-PUSAT }
+      responses:
+        "200": { description: Display snapshot }
+  /api/v1/public/track/{trackingToken}:
+    get:
+      tags: [Kiosk & Public Tracker]
+      summary: Public visitor QR journey tracker (rate limit 60/min)
+      parameters:
+        - name: trackingToken
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200": { description: Journey timeline & live ETA }
+        "429": { description: Rate limit exceeded }
+  /api/v1/counters/{counterId}/call-next:
+    post:
+      tags: [Counter & Ticket Lifecycle]
+      security: [{ BearerAuth: [] }]
+      summary: Atomically claim next ticket (SKIP LOCKED + 2:1 anti-starvation)
+      parameters:
+        - name: counterId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Ticket called }
+        "409": { description: Counter busy/not open or queue empty }
+  /api/v1/tickets/{ticketId}/recall:
+    post:
+      tags: [Counter & Ticket Lifecycle]
+      security: [{ BearerAuth: [] }]
+      summary: Recall CALLED ticket
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Ticket recalled }
+  /api/v1/tickets/{ticketId}/serve:
+    post:
+      tags: [Counter & Ticket Lifecycle]
+      security: [{ BearerAuth: [] }]
+      summary: Start serving CALLED ticket
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Ticket serving }
+  /api/v1/tickets/{ticketId}/hold:
+    post:
+      tags: [Counter & Ticket Lifecycle]
+      security: [{ BearerAuth: [] }]
+      summary: Hold SERVING ticket and release counter
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Ticket held }
+  /api/v1/tickets/{ticketId}/resume:
+    post:
+      tags: [Counter & Ticket Lifecycle]
+      security: [{ BearerAuth: [] }]
+      summary: Resume HOLD ticket on an idle OPEN counter
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Ticket resumed }
+  /api/v1/tickets/{ticketId}/skip:
+    post:
+      tags: [Counter & Ticket Lifecycle]
+      security: [{ BearerAuth: [] }]
+      summary: Mark CALLED or HOLD ticket as SKIPPED
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Ticket skipped }
+  /api/v1/tickets/{ticketId}/requeue:
+    post:
+      tags: [Counter & Ticket Lifecycle]
+      security: [{ BearerAuth: [] }]
+      summary: Requeue SKIPPED ticket within branch grace window
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Ticket requeued }
+  /api/v1/tickets/{ticketId}/complete:
+    post:
+      tags: [Counter & Ticket Lifecycle]
+      security: [{ BearerAuth: [] }]
+      summary: Complete SERVING ticket and finish journey
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Ticket completed }
+  /api/v1/tickets/{ticketId}/transfer:
+    post:
+      tags: [Counter & Ticket Lifecycle]
+      security: [{ BearerAuth: [] }]
+      summary: Transfer SERVING ticket to another service within the same journey
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Ticket transferred and continuation ticket created }
+  /api/v1/tickets/{ticketId}/cancel:
+    post:
+      tags: [Counter & Ticket Lifecycle]
+      security: [{ BearerAuth: [] }]
+      summary: Cancel ticket (admin only)
+      parameters:
+        - name: ticketId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Ticket cancelled }
+  /api/v1/branches/{branchId}/devices:
+    get:
+      tags: [IoT Devices]
+      security: [{ BearerAuth: [] }]
+      summary: List registered IoT & web devices with live status and telemetry
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: Device list }
+    post:
+      tags: [IoT Devices]
+      security: [{ BearerAuth: [] }]
+      summary: Register a new IoT or web device
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "201": { description: Device registered with one-time secret }
+  /api/v1/devices/{deviceId}/rotate-secret:
+    post:
+      tags: [IoT Devices]
+      security: [{ BearerAuth: [] }]
+      summary: Rotate device auth secret
+      parameters:
+        - name: deviceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200": { description: New secret issued }
+  /api/v1/branches/{branchId}/analytics/summary:
+    get:
+      tags: [Analytics]
+      security: [{ BearerAuth: [] }]
+      summary: Aggregated branch SLA metrics, peak hours, counter & service breakdown
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        "200": { description: Analytics summary }
+  /api/v1/branches/{branchId}/analytics/export:
+    get:
+      tags: [Analytics]
+      security: [{ BearerAuth: [] }]
+      summary: Export branch ticket SLA report as text/csv
+      parameters:
+        - name: branchId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: from
+          in: query
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: CSV download
+          content:
+            text/csv: {}
