@@ -1,36 +1,36 @@
 # QFlow ESP32 Counter Node (PlatformIO Blueprint)
 
-Firmware cetak biru untuk unit loket fisik QFlow berbasis **ESP32 DevKit V1** yang terhubung ke broker **Eclipse Mosquitto** melalui protokol MQTT.
+Blueprint firmware for a physical QFlow counter unit based on **ESP32 DevKit V1** connected to an **Eclipse Mosquitto** broker via the MQTT protocol.
 
-## Daftar Komponen
+## Bill of Materials
 - 1x **ESP32 DevKit V1**
-- 1x **OLED 0.96" I2C (SSD1306, alamat `0x3C`)**
-- 3x **Tactile Push Button** (`CALL_NEXT`, `RECALL`, `SKIP`)
-- 1x **Active Buzzer 3.3V**
-- Kabel jumper & breadboard
+- 1x **0.96" I2C OLED (SSD1306, address `0x3C`)**
+- 3x **Tactile Push Buttons** (`CALL_NEXT`, `RECALL`, `SKIP`)
+- 1x **3.3V Active Buzzer**
+- Jumper wires & breadboard
 
-## Tabel Wiring Pinout
+## Pinout Wiring Table
 
-| Komponen | Pin Komponen | Pin ESP32 | Catatan |
+| Component | Component Pin | ESP32 Pin | Notes |
 | :--- | :--- | :--- | :--- |
-| OLED SSD1306 | `VCC` / `GND` | `3V3` / `GND` | Daya 3.3V |
-| OLED SSD1306 | `SDA` / `SCL` | `GPIO 21` / `GPIO 22` | Bus I2C default ESP32 |
-| Tombol `CALL_NEXT` | 1 kaki ke GPIO, 1 ke GND | `GPIO 12` | `INPUT_PULLUP`, debounce 50ms |
-| Tombol `RECALL` | 1 kaki ke GPIO, 1 ke GND | `GPIO 13` | `INPUT_PULLUP`, debounce 50ms |
-| Tombol `SKIP` | 1 kaki ke GPIO, 1 ke GND | `GPIO 14` | `INPUT_PULLUP`, debounce 50ms |
-| Active Buzzer | `+` / `-` | `GPIO 27` / `GND` | Bunyi singkat saat panggilan baru |
-| LED Status MQTT | Built-in | `GPIO 2` | Berkedip saat reconnect, stabil saat terhubung |
+| OLED SSD1306 | `VCC` / `GND` | `3V3` / `GND` | 3.3V power |
+| OLED SSD1306 | `SDA` / `SCL` | `GPIO 21` / `GPIO 22` | Default ESP32 I2C bus |
+| `CALL_NEXT` Button | 1 leg to GPIO, 1 to GND | `GPIO 12` | `INPUT_PULLUP`, 50ms debounce |
+| `RECALL` Button | 1 leg to GPIO, 1 to GND | `GPIO 13` | `INPUT_PULLUP`, 50ms debounce |
+| `SKIP` Button | 1 leg to GPIO, 1 to GND | `GPIO 14` | `INPUT_PULLUP`, 50ms debounce |
+| Active Buzzer | `+` / `-` | `GPIO 27` / `GND` | Short beep on new call |
+| MQTT Status LED | Built-in | `GPIO 2` | Blinks while reconnecting, solid when connected |
 
-## Topik MQTT yang Digunakan
+## MQTT Topics Used
 - **Subscribe (QoS 1, Retained):** `qflow/{branchCode}/counter/{counterCode}/display`
 - **Publish Command (QoS 1):** `qflow/{branchCode}/counter/{counterCode}/command`
 - **Publish Status & LWT (QoS 1, Retained):** `qflow/{branchCode}/device/{deviceUid}/status`
-- **Publish Heartbeat (QoS 0, tiap 30s):** `qflow/{branchCode}/device/{deviceUid}/heartbeat`
+- **Publish Heartbeat (QoS 0, every 30s):** `qflow/{branchCode}/device/{deviceUid}/heartbeat`
 
 ## Build & Flash (PlatformIO CLI)
 ```bash
 cd iot/esp32-counter-node
-# Sesuaikan WIFI_SSID, WIFI_PASSWORD, MQTT_HOST, BRANCH_CODE, COUNTER_CODE, DEVICE_UID, DEVICE_SECRET di src/main.cpp
+# Configure WIFI_SSID, WIFI_PASSWORD, MQTT_HOST, BRANCH_CODE, COUNTER_CODE, DEVICE_UID, DEVICE_SECRET in src/main.cpp
 pio run
 pio run -t upload
 pio device monitor

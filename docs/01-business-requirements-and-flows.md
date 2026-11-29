@@ -1,239 +1,239 @@
-# Dokumen 01 — Business Requirements & Alur Bisnis (QFlow)
+# Document 01 — Business Requirements & Flows (QFlow)
 
-Dokumen ini menjabarkan kebutuhan fungsional, aturan bisnis, peran pengguna, *state machine* tiket, dan alur interaksi *end-to-end* untuk sistem **QFlow — Real-Time Queue & Smart Ticketing System**.
-
----
-
-## 1. Ringkasan Bisnis & Cakupan Multi-Branch
-
-QFlow dirancang untuk melayani **1 instansi/organisasi** (misalnya jaringan Rumah Sakit atau Pemerintah Daerah) yang memiliki **banyak cabang atau gedung (`Branch`)**. Setiap cabang beroperasi secara independen dengan jadwal buka/tutup, layanan/poli, loket, petugas, dan perangkat IoT masing-masing, namun tetap terkelola secara terpusat oleh Admin Pusat.
-
-### Hirarki Entitas Operasional
-
-1. **Branch (Cabang / Gedung):** Unit lokasi fisik yang memiliki `code` unik (misal `RS-JKT`, `RS-BDG`), `timezone` (misal `Asia/Jakarta`), serta konfigurasi jam operasional dan aturan antrean.
-2. **Service (Layanan / Poli):** Jenis layanan dalam satu cabang, misalnya *Pendaftaran (`A`)*, *Poli Umum (`B`)*, *Poli Gigi (`C`)*, *Farmasi (`F`)*. Setiap layanan memiliki `prefix` huruf, rata-rata durasi layanan awal, serta batas jam penerimaan tiket.
-3. **Counter (Loket / Ruang Periksa):** Titik pelayanan fisik (misal *Loket 1*, *Ruang Poli 2*). Satu loket dapat melayani satu atau lebih layanan (*many-to-many* melalui `counter_services`).
-4. **Ticket Journey (Perjalanan Pengunjung):** Satu sesi kunjungan pasien dari awal datang hingga selesai seluruh rangkaian layanan (contoh: *Pendaftaran -> Poli Umum -> Farmasi*). Satu *journey* memiliki satu `tracking_token` unik yang menjadi dasar **QR Code tunggal** pengunjung.
-5. **Ticket (Nomor Antrean):** Tiket individual pada satu layanan spesifik di dalam sebuah *journey*.
+This document details the functional requirements, business rules, user roles, ticket *state machine*, and *end-to-end* interaction flows for the **QFlow — Real-Time Queue & Smart Ticketing System**.
 
 ---
 
-## 2. Aktor & Matriks Hak Akses (RBAC)
+## 1. Business Overview & Multi-Branch Scope
 
-| Role / Aktor | Deskripsi | Hak Akses Utama | Cakupan Data |
+QFlow is designed to serve **1 institution/organization** (such as a Hospital network or Regional Government agency) that operates **multiple branches or buildings (`Branch`)**. Each branch operates independently with its own opening/closing schedule, services/clinics, counters, staff, and IoT devices, while remaining centrally managed by a Central Admin.
+
+### Operational Entity Hierarchy
+
+1. **Branch:** A physical location unit with a unique `code` (e.g., `RS-JKT`, `RS-BDG`), `timezone` (e.g., `Asia/Jakarta`), as well as operating hours and queue rule configurations.
+2. **Service:** A service type within a branch, e.g., *Registration (`A`)*, *General Clinic (`B`)*, *Dental Clinic (`C`)*, *Pharmacy (`F`)*. Each service has a letter `prefix`, an initial average service duration, and ticket issuance operating hours.
+3. **Counter:** A physical service point (e.g., *Counter 1*, *Clinic Room 2*). One counter can serve one or more services (*many-to-many* via `counter_services`).
+4. **Ticket Journey:** A single visitor session from arrival through completion of all required services (e.g., *Registration -> General Clinic -> Pharmacy*). One *journey* has a single unique `tracking_token` that backs the visitor's **single QR Code**.
+5. **Ticket:** An individual queue number for a specific service within a *journey*.
+
+---
+
+## 2. Actors & Access Control Matrix (RBAC)
+
+| Role / Actor | Description | Primary Permissions | Data Scope |
 | :--- | :--- | :--- | :--- |
-| **`super_admin`** | Administrator tingkat pusat/IT. | CRUD seluruh cabang, layanan, loket, user, perangkat IoT; melihat analitik lintas cabang. | Semua `branch_id` |
-| **`branch_admin`** | Kepala operasional / admin cabang. | CRUD layanan, loket, staff, dan perangkat IoT di cabangnya; melihat laporan & analitik cabang; membatalkan/mengatur ulang tiket bermasalah. | Terbatas pada `branch_id` miliknya |
-| **`counter_staff`** | Petugas loket / perawat poli / apoteker. | Membuka/menutup/jeda loket; memanggil tiket berikutnya (`Call Next`), `Recall`, `Serve`, `Hold`, `Resume`, `Skip`, `Requeue`, `Complete`, dan `Transfer` ke layanan lain. | Terbatas pada `branch_id` & loket yang ditugaskan |
-| **`kiosk_device`** | Mesin layar sentuh cetak tiket (web atau hardware). | Melihat daftar layanan aktif di cabang dan menerbitkan tiket baru (`WAITING`). | Terbatas pada 1 `branch_id` via Device Token |
-| **`display_device`** | Layar TV ruang tunggu / panel loby. | Mengambil *snapshot* antrean aktif cabang dan berlangganan pembaruan WebSocket *real-time*. | Terbatas pada 1 `branch_id` via Device Token |
-| **`iot_hardware`** | Perangkat ESP32 (Display meja, tombol fisik, printer thermal). | Publish perintah tombol loket/kiosk dan heartbeat via MQTT; menerima payload display/print. | Terbatas pada `branch_id` & topik MQTT miliknya (ACL) |
-| **`visitor`** | Pasien / pengunjung umum (tanpa login). | Melihat status tiket, progres *multi-stage journey*, posisi antrean, dan estimasi waktu tunggu via QR `tracking_token`. | Hanya 1 `journey` sesuai token |
+| **`super_admin`** | Central / IT administrator. | CRUD all branches, services, counters, users, and IoT devices; view cross-branch analytics. | All `branch_id`s |
+| **`branch_admin`** | Operations head / branch admin. | CRUD services, counters, staff, and IoT devices in their branch; view branch reports & analytics; cancel/requeue problematic tickets. | Restricted to their `branch_id` |
+| **`counter_staff`** | Counter officer / clinic nurse / pharmacist. | Open/close/pause counters; call next ticket (`Call Next`), `Recall`, `Serve`, `Hold`, `Resume`, `Skip`, `Requeue`, `Complete`, and `Transfer` to another service. | Restricted to their `branch_id` & assigned counter |
+| **`kiosk_device`** | Ticket-printing touchscreen machine (web or hardware). | View active services at the branch and issue new tickets (`WAITING`). | Restricted to 1 `branch_id` via Device Token |
+| **`display_device`** | Waiting room TV screen / lobby panel. | Fetch active branch queue *snapshots* and subscribe to *real-time* WebSocket updates. | Restricted to 1 `branch_id` via Device Token |
+| **`iot_hardware`** | ESP32 device (desk display, physical buttons, thermal printer). | Publish counter/kiosk button commands and heartbeats via MQTT; receive display/print payloads. | Restricted to `branch_id` & its own MQTT topics (ACL) |
+| **`visitor`** | Patient / public visitor (no login required). | View ticket status, *multi-stage journey* progress, queue position, and estimated wait time via QR `tracking_token`. | Only 1 `journey` matching the token |
 
 ---
 
-## 3. Lifecycle & State Machine Tiket
+## 3. Ticket Lifecycle & State Machine
 
-Setiap tiket hanya dapat berada pada **satu status** dalam satu waktu. Seluruh perubahan status bersifat *atomic* di database dan otomatis mencatat jejak audit ke tabel `ticket_events`.
+Every ticket can only be in **one state** at a time. All state transitions are *atomic* in the database and automatically record an audit trail in the `ticket_events` table.
 
-### Diagram State Machine
+### State Machine Diagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> WAITING : Tiket dibuat (Kiosk / Transfer / IoT)
+    [*] --> WAITING : Ticket created (Kiosk / Transfer / IoT)
 
-    WAITING --> CALLED : Petugas Call Next
-    WAITING --> CANCELLED : Dibatalkan sebelum dipanggil
+    WAITING --> CALLED : Staff Call Next
+    WAITING --> CANCELLED : Cancelled before being called
 
-    CALLED --> CALLED : Petugas Recall (recall_count < max_recall)
-    CALLED --> SERVING : Pengunjung datang (Start Serving)
-    CALLED --> SKIPPED : Tidak hadir setelah batas Recall
-    CALLED --> CANCELLED : Dibatalkan Admin
+    CALLED --> CALLED : Staff Recall (recall_count < max_recall)
+    CALLED --> SERVING : Visitor arrives (Start Serving)
+    CALLED --> SKIPPED : No-show after Recall limit
+    CALLED --> CANCELLED : Cancelled by Admin
 
-    SERVING --> HOLD : Tunda sementara (lengkapi berkas/tes)
-    SERVING --> COMPLETED : Pelayanan selesai total
-    SERVING --> TRANSFERRED : Transfer ke layanan/poli lain
+    SERVING --> HOLD : Temporary pause (complete paperwork/tests)
+    SERVING --> COMPLETED : Service fully completed
+    SERVING --> TRANSFERRED : Transfer to another service/clinic
 
-    HOLD --> SERVING : Petugas Resume pelayanan
-    HOLD --> SKIPPED : Tidak kembali hingga batas waktu
-    HOLD --> CANCELLED : Dibatalkan Admin
+    HOLD --> SERVING : Staff Resume service
+    HOLD --> SKIPPED : Did not return within time limit
+    HOLD --> CANCELLED : Cancelled by Admin
 
-    SKIPPED --> WAITING : Petugas Requeue (muncul terlambat)
+    SKIPPED --> WAITING : Staff Requeue (arrived late)
 
     COMPLETED --> [*]
     TRANSFERRED --> [*]
     CANCELLED --> [*]
 ```
 
-### Tabel Transisi State yang Valid
+### Valid State Transition Table
 
-| From State | Action / Trigger | To State | Aktor | Validasi Bisnis | Efek Samping |
+| From State | Action / Trigger | To State | Actor | Business Validation | Side Effects |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| `(none)` | `ISSUE_TICKET` | `WAITING` | Kiosk / IoT / Staff | Cabang & layanan aktif, masih dalam jam operasional. | Generate nomor harian `{prefix}-{NNN}`, buat `ticket_journey` jika baru, broadcast `TICKET_CREATED`. |
-| `WAITING` | `CALL_NEXT` | `CALLED` | Staff / Tombol IoT | Loket status `OPEN`, loket tidak sedang memegang tiket `CALLED`/`SERVING`, tersedia antrean sesuai layanan loket. | Kunci baris dengan `SKIP LOCKED`, isi `counter_id`, `called_at`, `recall_count = 1`, broadcast `TICKET_CALLED` (WS + MQTT). |
-| `CALLED` | `RECALL` | `CALLED` | Staff / Tombol IoT | Tiket berada di loket pemanggil; `recall_count < branch.max_recall`. | Increment `recall_count`, perbarui `last_called_at`, broadcast `TICKET_RECALLED` (bunyikan TTS ulang). |
-| `CALLED` | `START_SERVE` | `SERVING` | Staff | Tiket berada di loket pemanggil. | Isi `serving_started_at`, hitung wait duration, broadcast `TICKET_SERVING`. |
-| `CALLED` | `SKIP` | `SKIPPED` | Staff / Tombol IoT | Tiket berada di loket pemanggil; disarankan `recall_count >= max_recall` atau konfirmasi petugas. | Lepas loket menjadi idle, isi `skipped_at`, broadcast `TICKET_SKIPPED`. |
-| `SERVING` | `HOLD` | `HOLD` | Staff | Tiket sedang `SERVING` di loket pemanggil. | Lepas loket menjadi idle agar bisa memanggil tiket lain; catat `hold_reason` & `held_at`, broadcast `TICKET_HELD`. |
-| `HOLD` | `RESUME` | `SERVING` | Staff | Loket pemanggil sedang idle (tidak memegang tiket `CALLED`/`SERVING` lain). | Ikat kembali tiket ke `counter_id` pemanggil, isi `resumed_at`, broadcast `TICKET_SERVING`. |
-| `HOLD` | `SKIP` | `SKIPPED` | Staff / Admin | Tiket berstatus `HOLD`. | Tandai `SKIPPED`, broadcast `TICKET_SKIPPED`. |
-| `SKIPPED` | `REQUEUE` | `WAITING` | Staff / Admin | Masih di tanggal antrean (`queue_date`) yang sama dan dalam batas toleransi cabang (`requeue_grace_minutes`). | Kembalikan status ke `WAITING`, lepas `counter_id`, isi `requeued_at`, broadcast `TICKET_REQUEUED`. |
-| `SERVING` | `COMPLETE` | `COMPLETED` | Staff | Tiket sedang `SERVING` di loket pemanggil. | Isi `completed_at`, hitung `service_duration_seconds`, tandai `ticket_journey` sebagai `COMPLETED`, broadcast `TICKET_COMPLETED`. |
-| `SERVING` | `TRANSFER` | `TRANSFERRED` | Staff | Tiket sedang `SERVING`, layanan tujuan aktif di cabang yang sama (`target_service_id != service_id`). | Tiket lama -> `TRANSFERRED` (`completed_at` terisi); buat tiket baru di `target_service_id` dengan `journey_id` sama dan `transferred_from_ticket_id` terisi; broadcast `TICKET_TRANSFERRED` + `TICKET_CREATED`. |
-| `WAITING` / `CALLED` / `HOLD` | `CANCEL` | `CANCELLED` | Branch/Super Admin | Tiket belum `COMPLETED` / `TRANSFERRED`. | Isi `cancelled_at` & alasan, lepas loket jika terikat, broadcast `TICKET_CANCELLED`. |
+| `(none)` | `ISSUE_TICKET` | `WAITING` | Kiosk / IoT / Staff | Branch & service active, within operating hours. | Generate daily number `{prefix}-{NNN}`, create `ticket_journey` if new, broadcast `TICKET_CREATED`. |
+| `WAITING` | `CALL_NEXT` | `CALLED` | Staff / IoT Button | Counter status `OPEN`, counter not holding a `CALLED`/`SERVING` ticket, waiting queue available for counter's services. | Lock row with `SKIP LOCKED`, set `counter_id`, `called_at`, `recall_count = 1`, broadcast `TICKET_CALLED` (WS + MQTT). |
+| `CALLED` | `RECALL` | `CALLED` | Staff / IoT Button | Ticket is at calling counter; `recall_count < branch.max_recall`. | Increment `recall_count`, update `last_called_at`, broadcast `TICKET_RECALLED` (replay TTS audio). |
+| `CALLED` | `START_SERVE` | `SERVING` | Staff | Ticket is at calling counter. | Set `serving_started_at`, calculate wait duration, broadcast `TICKET_SERVING`. |
+| `CALLED` | `SKIP` | `SKIPPED` | Staff / IoT Button | Ticket is at calling counter; recommended `recall_count >= max_recall` or staff confirmation. | Release counter to idle, set `skipped_at`, broadcast `TICKET_SKIPPED`. |
+| `SERVING` | `HOLD` | `HOLD` | Staff | Ticket is `SERVING` at calling counter. | Release counter to idle so it can call another ticket; record `hold_reason` & `held_at`, broadcast `TICKET_HELD`. |
+| `HOLD` | `RESUME` | `SERVING` | Staff | Calling counter is idle (not holding another `CALLED`/`SERVING` ticket). | Rebind ticket to calling `counter_id`, set `resumed_at`, broadcast `TICKET_SERVING`. |
+| `HOLD` | `SKIP` | `SKIPPED` | Staff / Admin | Ticket is in `HOLD` status. | Mark `SKIPPED`, broadcast `TICKET_SKIPPED`. |
+| `SKIPPED` | `REQUEUE` | `WAITING` | Staff / Admin | Same `queue_date` and within branch grace window (`requeue_grace_minutes`). | Return status to `WAITING`, clear `counter_id`, set `requeued_at`, broadcast `TICKET_REQUEUED`. |
+| `SERVING` | `COMPLETE` | `COMPLETED` | Staff | Ticket is `SERVING` at calling counter. | Set `completed_at`, compute `service_duration_seconds`, mark `ticket_journey` as `COMPLETED`, broadcast `TICKET_COMPLETED`. |
+| `SERVING` | `TRANSFER` | `TRANSFERRED` | Staff | Ticket is `SERVING`, target service active in same branch (`target_service_id != service_id`). | Old ticket -> `TRANSFERRED` (`completed_at` set); create new ticket in `target_service_id` with same `journey_id` and `transferred_from_ticket_id` set; broadcast `TICKET_TRANSFERRED` + `TICKET_CREATED`. |
+| `WAITING` / `CALLED` / `HOLD` | `CANCEL` | `CANCELLED` | Branch/Super Admin | Ticket not yet `COMPLETED` / `TRANSFERRED`. | Set `cancelled_at` & reason, release counter if bound, broadcast `TICKET_CANCELLED`. |
 
 ---
 
-## 4. Aturan Bisnis Inti (Business Rules)
+## 4. Core Business Rules
 
-### BR-01: Penomoran Tiket & Reset Harian
-- Nomor antrean diformat sebagai `{service.prefix}-{nomor_3_digit}` (contoh: `A-001`, `B-014`, `F-102`).
-- Penomoran bersifat unik per kombinasi `(branch_id, service_id, queue_date)`.
-- `queue_date` ditentukan berdasarkan zona waktu cabang (`branch.timezone`, default `Asia/Jakarta`).
-- Ketika tanggal lokal cabang berganti (00:00), nomor otomatis dimulai kembali dari `001` tanpa perlu *cronjob* yang rentan gagal, karena urutan disimpan per `queue_date` pada tabel `ticket_sequences`.
+### BR-01: Ticket Numbering & Daily Reset
+- Queue numbers are formatted as `{service.prefix}-{3_digit_number}` (e.g., `A-001`, `B-014`, `F-102`).
+- Numbering is unique per `(branch_id, service_id, queue_date)`.
+- `queue_date` is determined using the branch timezone (`branch.timezone`, default `Asia/Jakarta`).
+- When the branch's local date rolls over (00:00), numbering automatically restarts from `001` without needing a fragile *cronjob*, because sequences are stored per `queue_date` in the `ticket_sequences` table.
 
-### BR-02: Priority Queue & Mekanisme Anti-Starvation
-Setiap tiket memiliki tingkat prioritas:
-1. **`EMERGENCY` (Level 3):** Pasien gawat darurat / kondisi kritis. Selalu dipanggil paling awal sebelum `PRIORITY` maupun `REGULAR`.
-2. **`PRIORITY` (Level 2):** Lansia (>= 60 tahun), ibu hamil, penyandang disabilitas, atau pasien dengan kebutuhan khusus.
-3. **`REGULAR` (Level 1):** Pengunjung umum.
+### BR-02: Priority Queue & Anti-Starvation Mechanism
+Each ticket has a priority level:
+1. **`EMERGENCY` (Level 3):** Emergency / critical patients. Always called first before `PRIORITY` or `REGULAR`.
+2. **`PRIORITY` (Level 2):** Elderly (>= 60 years), pregnant women, persons with disabilities, or patients with special needs.
+3. **`REGULAR` (Level 1):** General visitors.
 
-**Aturan Anti-Starvation (*Weighted Fair Queuing*):**
-- Agar antrean `REGULAR` tidak pernah "kelaparan" (*starvation*) ketika arus pasien `PRIORITY` terus berdatangan, setiap layanan menerapkan rasio giliran yang dapat dikonfigurasi (default **2 `PRIORITY` : 1 `REGULAR`**).
-- Sistem melacak jumlah pemanggilan `PRIORITY` berturut-turut (`priority_streak`) per `(branch_id, service_id, queue_date)`:
-  - Jika ada tiket `EMERGENCY` berstatus `WAITING`, selalu panggil `EMERGENCY` terlebih dahulu (berdasarkan `created_at ASC`).
-  - Jika `priority_streak < 2` dan ada tiket `PRIORITY` berstatus `WAITING`, panggil `PRIORITY` dan naikkan `priority_streak + 1`.
-  - Jika `priority_streak >= 2` dan ada tiket `REGULAR` berstatus `WAITING`, panggil `REGULAR` dan reset `priority_streak = 0`.
-  - Jika kategori yang terpilih sedang kosong, sistem otomatis *fallback* ke kategori yang tersedia.
+**Anti-Starvation Rule (*Weighted Fair Queuing*):**
+- To ensure `REGULAR` queues never suffer from *starvation* when `PRIORITY` patients arrive continuously, each service enforces a configurable turn ratio (default **2 `PRIORITY` : 1 `REGULAR`**).
+- The system tracks consecutive `PRIORITY` calls (`priority_streak`) per `(branch_id, service_id, queue_date)`:
+  - If any `EMERGENCY` ticket is `WAITING`, always call `EMERGENCY` first (ordered by `created_at ASC`).
+  - If `priority_streak < 2` and a `PRIORITY` ticket is `WAITING`, call `PRIORITY` and increment `priority_streak + 1`.
+  - If `priority_streak >= 2` and a `REGULAR` ticket is `WAITING`, call `REGULAR` and reset `priority_streak = 0`.
+  - If the selected category is empty, the system automatically *falls back* to an available category.
 
-### BR-03: Batas Recall, Skip (No-Show) & Requeue
-- Saat tiket dipanggil pertama kali (`Call Next`), `recall_count` bernilai `1`.
-- Petugas dapat menekan `Recall` hingga maksimal `branch.max_recall` (default `3` kali).
-- Terdapat jeda minimal (*cooldown*) antar recall misalnya `10 detik` untuk mencegah spam suara di TV Display.
-- Jika pengunjung tetap tidak muncul, petugas menandai tiket sebagai `SKIPPED`.
-- Apabila pengunjung datang terlambat masih pada hari yang sama dan dalam jendela toleransi cabang (`branch.requeue_grace_minutes`, default `60 menit`), petugas dapat memanggil aksi `Requeue` sehingga tiket masuk kembali ke status `WAITING` (dengan opsi mempertahankan nomor asli dan diposisikan berdasarkan `requeued_at`).
+### BR-03: Recall Limit, Skip (No-Show) & Requeue
+- When a ticket is first called (`Call Next`), `recall_count` is set to `1`.
+- Staff can press `Recall` up to `branch.max_recall` times (default `3`).
+- A minimum *cooldown* between recalls (e.g., `10 seconds`) prevents audio spam on the TV Display.
+- If the visitor still does not appear, staff mark the ticket as `SKIPPED`.
+- If the visitor arrives late on the same day and within the branch's grace window (`branch.requeue_grace_minutes`, default `60 minutes`), staff can invoke `Requeue` to return the ticket to `WAITING` (keeping its original number and positioned by `requeued_at`).
 
 ### BR-04: Hold & Resume
-- Berguna saat pengunjung sudah berada di loket (`SERVING`), namun perlu mengurus syarat tambahan sebentar (misal fotokopi KTP atau mengambil sampel lab).
-- Aksi `Hold` menyimpan catatan alasan (`hold_reason`), membebaskan loket agar bisa melayani pengunjung lain, namun tidak menggugurkan hak antrean pengunjung tersebut.
-- Saat pengunjung kembali, petugas menekan `Resume` ketika loket sedang idle.
+- Used when a visitor is already at the counter (`SERVING`), but needs to briefly complete an extra requirement (e.g., photocopy ID or take a lab sample).
+- `Hold` records a `hold_reason` and frees the counter to serve other visitors without forfeiting the visitor's place.
+- When the visitor returns, staff press `Resume` while the counter is idle.
 
 ### BR-05: Multi-Stage Transfer (Patient Journey & Single QR)
-- Setiap pengunjung yang mengambil tiket di Kiosk otomatis dibuatkan satu entitas `ticket_journeys` dengan `tracking_token` (string acak 16-24 karakter yang aman untuk URL, bukan UUID berurutan).
-- Ketika proses di layanan tahap 1 selesai dan perlu dilanjutkan ke layanan lain (misalnya *Pendaftaran* -> *Poli Umum* -> *Farmasi*), petugas memilih **Transfer** dan menentukan layanan tujuan (serta prioritasnya).
-- Tiket tahap 1 berubah menjadi `TRANSFERRED`, dan sistem otomatis menerbitkan tiket baru di layanan tujuan dengan nomor antrean layanan tujuan (`B-008`) namun tetap terhubung ke `journey_id` yang sama.
-- Pengunjung **cukup memindai 1 QR Code** yang diterima sejak awal untuk melihat seluruh tahapan riwayat dan antrean terkininya secara *real-time*.
+- Every visitor taking a ticket at a Kiosk automatically receives a `ticket_journeys` entity with a `tracking_token` (a 16–24 character URL-safe random string, not a sequential UUID).
+- When stage 1 is complete and the visitor must proceed to another service (e.g., *Registration* -> *General Clinic* -> *Pharmacy*), staff select **Transfer** and choose the target service (and its priority).
+- The stage 1 ticket becomes `TRANSFERRED`, and the system automatically issues a new ticket in the target service with the target service's queue number (`B-008`) linked to the same `journey_id`.
+- Visitors **only need to scan 1 QR Code** received at the start to view their entire journey history and current queue status in *real-time*.
 
-### BR-06: Estimasi Waktu Tunggu (ETA)
-- Sistem menghitung estimasi tunggu per layanan secara dinamis:
-  $$\text{Durasi Rata-rata (detik)} = \text{AVG}(\text{service\_duration\_seconds dari 20 tiket COMPLETED/TRANSFERRED terakhir hari ini})$$
-  *(Jika belum ada minimal 3 tiket selesai hari ini, gunakan nilai default `service.avg_service_seconds`).*
-- Jumlah loket aktif (`active_counters`) = jumlah loket berstatus `OPEN` yang terhubung ke `service_id` tersebut (minimal `1` untuk pembagian agar tidak *division by zero*).
-- Untuk tiket pada posisi ke-$P$ di antrean `WAITING`:
-  $$\text{ETA (detik)} = \left\lceil \frac{P}{\text{active\_counters}} \right\rceil \times \text{Durasi Rata-rata}$$
+### BR-06: Estimated Wait Time (ETA)
+- The system dynamically calculates wait time per service:
+  $$\text{Average Duration (seconds)} = \text{AVG}(\text{service\_duration\_seconds of the last 20 COMPLETED/TRANSFERRED tickets today})$$
+  *(If fewer than 3 tickets have completed today, use the default `service.avg_service_seconds`).*
+- Active counter count (`active_counters`) = number of `OPEN` counters linked to that `service_id` (minimum `1` to prevent *division by zero*).
+- For a ticket at position $P$ in the `WAITING` queue:
+  $$\text{ETA (seconds)} = \left\lceil \frac{P}{\text{active\_counters}} \right\rceil \times \text{Average Duration}$$
 
-### BR-07: Jam Operasional & Isolasi Cabang
-- Pengambilan tiket baru di Kiosk ditolak apabila waktu lokal cabang berada di luar `service.open_time` – `service.close_time` atau jika status layanan `is_active = false`.
-- Seluruh query API, room WebSocket, dan topik MQTT diisolasi berdasarkan `branch_id` / `branch_code`. Kejadian di Cabang Jakarta tidak pernah bocor ke layar atau petugas di Cabang Bandung.
+### BR-07: Operating Hours & Branch Isolation
+- Issuing a new ticket at the Kiosk is rejected if the branch's local time is outside `service.open_time` – `service.close_time` or if `service.is_active = false`.
+- All API queries, WebSocket rooms, and MQTT topics are isolated by `branch_id` / `branch_code`. Events at the Jakarta Branch never leak to screens or staff at the Bandung Branch.
 
 ---
 
-## 5. Diagram Alur Bisnis End-to-End
+## 5. End-to-End Business Flow Diagrams
 
-### Alur 1: Pengambilan Tiket (Kiosk Web / Tombol IoT)
+### Flow 1: Ticket Issuance (Web Kiosk / IoT Button)
 
 ```mermaid
 sequenceDiagram
-    actor Visitor as Pengunjung
-    participant Kiosk as Kiosk UI / Tombol IoT
+    actor Visitor as Visitor
+    participant Kiosk as Kiosk UI / IoT Button
     participant API as Go Backend (Gin + QueueSvc)
     participant DB as PostgreSQL
     participant WS as Gorilla WS Hub
     participant MQTT as Mosquitto Broker
-    participant Printer as Printer Thermal / Simulator
+    participant Printer as Thermal Printer / Simulator
 
-    Visitor->>Kiosk: Pilih Layanan "Poli Umum" + Prioritas (atau tekan tombol IoT)
-    Kiosk->>API: POST /api/v1/kiosk/tickets (Idempotency-Key)
-    API->>DB: BEGIN TX -> Cek layanan & jam buka
+    Visitor->>Kiosk: Select Service "General Clinic" + Priority (or press IoT button)
+    Kiosk->>API: POST /api/v1/kiosk/{branchCode}/tickets (Idempotency-Key)
+    API->>DB: BEGIN TX -> Check service & operating hours
     API->>DB: INSERT/UPDATE ticket_sequences (atomic +1)
     API->>DB: INSERT ticket_journeys + tickets (status=WAITING) + ticket_events
     DB-->>API: Commit (Ticket B-015, tracking_token)
-    par Broadcast Real-Time
-        API->>WS: Publish TICKET_CREATED (Room Staff & Display)
-        API->>MQTT: Publish payload cetak ke topic kiosk/.../print
-        MQTT-->>Printer: Cetak struk B-015 + QR Tracker
+    par Real-Time Broadcast
+        API->>WS: Publish TICKET_CREATED (Staff & Display Rooms)
+        API->>MQTT: Publish print payload to topic kiosk/.../print
+        MQTT-->>Printer: Print receipt B-015 + QR Tracker
     end
-    API-->>Kiosk: 201 Created (nomor B-015, ETA, QR URL)
-    Kiosk-->>Visitor: Tampilkan & cetak struk QR
+    API-->>Kiosk: 201 Created (number B-015, ETA, QR URL)
+    Kiosk-->>Visitor: Display & print QR receipt
 ```
 
-### Alur 2: Pemanggilan & Pelayanan oleh Petugas (Web & IoT)
+### Flow 2: Calling & Serving by Staff (Web & IoT)
 
 ```mermaid
 sequenceDiagram
-    actor Staff as Petugas Loket
-    participant CounterUI as Staff UI / Tombol IoT
+    actor Staff as Counter Staff
+    participant CounterUI as Staff UI / IoT Button
     participant API as Go Backend
     participant DB as PostgreSQL
     participant WS as Gorilla WS Hub
     participant TV as TV Lobby Display
-    participant LED as ESP32 Display Meja
+    participant LED as ESP32 Desk Display
 
-    Staff->>CounterUI: Klik "Call Next" (atau tekan tombol Next IoT)
+    Staff->>CounterUI: Click "Call Next" (or press IoT Next button)
     CounterUI->>API: POST /api/v1/counters/{id}/call-next
-    API->>DB: BEGIN TX -> Evaluasi Priority Streak (2:1)
+    API->>DB: BEGIN TX -> Evaluate Priority Streak (2:1)
     API->>DB: SELECT ... FROM tickets WHERE status='WAITING' FOR UPDATE SKIP LOCKED LIMIT 1
     API->>DB: UPDATE tickets SET status='CALLED', counter_id=..., recall_count=1
     API->>DB: INSERT ticket_events (TICKET_CALLED)
-    DB-->>API: Commit (B-015 -> Loket 2)
-    par Sinkronisasi Multi-Channel
-        API->>WS: Broadcast TICKET_CALLED ke room display, staff, journey
-        WS-->>TV: Update kartu aktif "B-015 -> Loket 2" + Putar Audio TTS
-        API->>MQTT: Publish Retained ke .../counter/C2/display
-        MQTT-->>LED: Tampilkan "B-015" di layar meja Loket 2
+    DB-->>API: Commit (B-015 -> Counter 2)
+    par Multi-Channel Sync
+        API->>WS: Broadcast TICKET_CALLED to display, staff, journey rooms
+        WS-->>TV: Update active card "B-015 -> Counter 2" + Play TTS Audio
+        API->>MQTT: Publish Retained to .../counter/C2/display
+        MQTT-->>LED: Display "B-015" on Counter 2 desk screen
     end
-    API-->>CounterUI: 200 OK (detail tiket B-015)
+    API-->>CounterUI: 200 OK (ticket B-015 details)
 
-    Note over Staff,LED: Pengunjung tiba di Loket 2
-    Staff->>CounterUI: Klik "Start Serving"
+    Note over Staff,LED: Visitor arrives at Counter 2
+    Staff->>CounterUI: Click "Start Serving"
     CounterUI->>API: POST /api/v1/tickets/{id}/serve
     API->>DB: UPDATE status='SERVING', serving_started_at=now()
     API->>WS: Broadcast TICKET_SERVING
 
-    Note over Staff,LED: Pelayanan selesai
-    Staff->>CounterUI: Klik "Complete"
+    Note over Staff,LED: Service completed
+    Staff->>CounterUI: Click "Complete"
     CounterUI->>API: POST /api/v1/tickets/{id}/complete
     API->>DB: UPDATE status='COMPLETED', journey='COMPLETED'
     API->>WS: Broadcast TICKET_COMPLETED
-    API->>MQTT: Publish display idle "---" (Retained)
+    API->>MQTT: Publish idle display "---" (Retained)
 ```
 
-### Alur 3: Multi-Stage Transfer Antar Poli (Poli Umum -> Farmasi)
+### Flow 3: Multi-Stage Transfer Between Clinics (General Clinic -> Pharmacy)
 
 ```mermaid
 sequenceDiagram
-    actor Staff as Dokter / Perawat Poli Umum
-    actor Visitor as Pengunjung (Buka QR Tracker)
+    actor Staff as General Clinic Doctor / Nurse
+    actor Visitor as Visitor (QR Tracker Open)
     participant UI as Staff Dashboard
     participant API as Go Backend
     participant DB as PostgreSQL
     participant WS as Gorilla WS Hub
     participant Tracker as Mobile QR Tracker
 
-    Staff->>UI: Klik "Transfer" -> Pilih layanan tujuan "Farmasi"
-    UI->>API: POST /api/v1/tickets/{id}/transfer {target_service_id: Farmasi}
+    Staff->>UI: Click "Transfer" -> Select target service "Pharmacy"
+    UI->>API: POST /api/v1/tickets/{id}/transfer {target_service_id: Pharmacy}
     API->>DB: BEGIN TX
-    API->>DB: UPDATE tiket B-015 SET status='TRANSFERRED', completed_at=now()
-    API->>DB: Atomic sequence layanan Farmasi -> F-024
-    API->>DB: INSERT tiket baru F-024 (journey_id sama, transferred_from=B-015)
+    API->>DB: UPDATE ticket B-015 SET status='TRANSFERRED', completed_at=now()
+    API->>DB: Atomic sequence for Pharmacy -> F-024
+    API->>DB: INSERT new ticket F-024 (same journey_id, transferred_from=B-015)
     API->>DB: INSERT ticket_events (TICKET_TRANSFERRED & TICKET_CREATED)
     DB-->>API: Commit
-    API->>WS: Broadcast ke room branch display, staff, & room journey:{token}
+    API->>WS: Broadcast to branch display, staff, & journey:{token} rooms
     WS-->>Tracker: Event TICKET_TRANSFERRED + F-024
-    Tracker-->>Visitor: Layar HP otomatis berubah: "Poli Umum Selesai -> Menuju Farmasi (F-024, sisa 3 antrean)"
+    Tracker-->>Visitor: Phone screen updates automatically: "General Clinic Done -> Proceed to Pharmacy (F-024, 3 ahead)"
 ```
 
-### Alur 4: Pemulihan Koneksi (Reconnect & Snapshot Resync)
+### Flow 4: Connection Recovery (Reconnect & Snapshot Resync)
 
 ```mermaid
 sequenceDiagram
@@ -242,25 +242,25 @@ sequenceDiagram
     participant Redis as Redis Cache
     participant WS as Gorilla WS Hub
 
-    Note over Client,WS: Koneksi terputus sementara akibat Wi-Fi drop
-    Client->>Client: Deteksi WS onclose -> Tunggu Exponential Backoff + Jitter
-    Client->>API: POST /api/v1/ws/ticket (minta short-lived WS ticket 30s)
-    API->>Redis: Simpan ws_ticket (TTL 30s)
+    Note over Client,WS: Temporary disconnect due to Wi-Fi drop
+    Client->>Client: Detect WS onclose -> Wait Exponential Backoff + Jitter
+    Client->>API: POST /api/v1/ws/ticket (request short-lived 30s WS ticket)
+    API->>Redis: Store ws_ticket (TTL 30s)
     API-->>Client: 200 OK {ticket}
     Client->>WS: Connect wss://.../ws?ticket=...
-    WS->>Redis: Validasi & hapus single-use ticket (GETDEL)
-    WS-->>Client: Kirim event SNAPSHOT_SYNC (state terkini semua loket & antrean)
-    Client->>Client: Timpa state lokal dengan snapshot agar 100% sinkron
+    WS->>Redis: Validate & delete single-use ticket (GETDEL)
+    WS-->>Client: Send SNAPSHOT_SYNC event (current state of all counters & queues)
+    Client->>Client: Overwrite local state with snapshot for 100% sync
 ```
 
 ---
 
-## 6. Ringkasan 5 Antarmuka Pengguna
+## 6. Summary of the 5 User Interfaces
 
-| Antarmuka | Route SvelteKit | Target Pengguna | Fitur Kunci |
+| Interface | SvelteKit Route | Target Users | Key Features |
 | :--- | :--- | :--- | :--- |
-| **Kiosk Touch UI** | `/kiosk/[branchCode]` | Pengunjung di lobi | Tombol besar ramah layar sentuh, pilih layanan & kategori prioritas, tampil nomor + QR Code, auto-reset kembali ke beranda setelah 8 detik. |
-| **TV Lobby Display** | `/display/[branchCode]` | Ruang tunggu | Layout *fullscreen* kontras tinggi, daftar panggilan aktif per loket, antrean berikutnya, animasi kedip saat dipanggil, pemutar *audio chime* + TTS Bahasa Indonesia (`id-ID`), *running text* informasi cabang. |
-| **Staff Counter Workstation** | `/staff/counter` | Petugas loket / poli | Pilih loket & ubah status (`OPEN`, `PAUSED`, `CLOSED`), tombol aksi besar dengan *keyboard shortcut*, daftar antrean `WAITING` & `HOLD`, modal `Transfer` antar layanan, timer durasi pelayanan berjalan. |
-| **Mobile QR Tracker** | `/track/[trackingToken]` | Pengunjung via HP | Tanpa login, tampilkan nomor antrean aktif, status saat ini, posisi sisa antrean, estimasi waktu tunggu (ETA), serta *timeline* perjalanan antar poli (*Journey Progress*). |
-| **Admin & Analytics Portal** | `/admin` | Branch & Super Admin | Kelola cabang, layanan, loket, akun petugas, daftar perangkat IoT (indikator `ONLINE`/`OFFLINE`), grafik jam tersibuk, SLA waktu tunggu, dan ekspor CSV. |
+| **Kiosk Touch UI** | `/kiosk/[branchCode]` | Lobby visitors | Large touch-friendly buttons, select service & priority category, display ticket number + QR Code, auto-reset to home after 8 seconds. |
+| **TV Lobby Display** | `/display/[branchCode]` | Waiting room | High-contrast *fullscreen* layout, active calls per counter, upcoming queue, blink animation on call, *audio chime* + Indonesian TTS (`id-ID`) player, branch info *running text*. |
+| **Staff Counter Workstation** | `/staff/counter` | Counter / clinic staff | Select counter & toggle status (`OPEN`, `PAUSED`, `CLOSED`), large action buttons with *keyboard shortcuts*, `WAITING` & `HOLD` lists, cross-service `Transfer` modal, live service duration timer. |
+| **Mobile QR Tracker** | `/track/[trackingToken]` | Visitors via phone | No login required, displays active queue number, current status, remaining queue position, estimated wait time (ETA), and multi-clinic *Journey Progress* timeline. |
+| **Admin & Analytics Portal** | `/admin` | Branch & Super Admins | Manage branches, services, counters, staff accounts, IoT device list (`ONLINE`/`OFFLINE` indicator), peak-hour charts, wait-time SLA, and CSV export. |
