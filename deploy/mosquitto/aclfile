@@ -1,0 +1,24 @@
+# Mosquitto ACL Template for QFlow (prepared for Sprint 5 device auth)
+# Topic hierarchy:
+#   qflow/{branchCode}/counter/{counterCode}/display   (BE -> Device, QoS 1, Retained)
+#   qflow/{branchCode}/counter/{counterCode}/command   (Device -> BE, QoS 1)
+#   qflow/{branchCode}/kiosk/{deviceUid}/button        (Device -> BE, QoS 1)
+#   qflow/{branchCode}/kiosk/{deviceUid}/print         (BE -> Device, QoS 1)
+#   qflow/{branchCode}/device/{deviceUid}/status       (Device -> BE, QoS 1, Retained / LWT)
+#   qflow/{branchCode}/device/{deviceUid}/heartbeat    (Device -> BE, QoS 0)
+
+# Backend service account
+user qflow-backend
+topic readwrite qflow/#
+
+# Example counter hardware node (%u = device_uid)
+# pattern write qflow/+/counter/+/command
+# pattern write qflow/+/device/%u/status
+# pattern write qflow/+/device/%u/heartbeat
+# pattern read qflow/+/counter/+/display
+
+# Example kiosk hardware node (%u = device_uid)
+# pattern write qflow/+/kiosk/%u/button
+# pattern write qflow/+/device/%u/status
+# pattern write qflow/+/device/%u/heartbeat
+# pattern read qflow/+/kiosk/%u/print
