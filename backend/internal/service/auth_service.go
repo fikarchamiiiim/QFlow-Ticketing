@@ -106,7 +106,7 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*Aut
 		return nil, domain.ErrUnauthorized("invalid refresh token id")
 	}
 
-	userID, err := s.tokens.GetRefreshTokenUserID(ctx, claims.ID)
+	userID, err := s.tokens.ConsumeRefreshTokenUserID(ctx, claims.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -119,13 +119,7 @@ func (s *AuthService) Refresh(ctx context.Context, rawRefreshToken string) (*Aut
 		return nil, domain.ErrUnauthorized("user not found")
 	}
 	if !user.IsActive {
-		_ = s.tokens.RevokeRefreshToken(ctx, claims.ID)
 		return nil, domain.ErrUnauthorized("user account is inactive")
-	}
-
-	// Rotate refresh token: revoke old jti before issuing new pair.
-	if err := s.tokens.RevokeRefreshToken(ctx, claims.ID); err != nil {
-		return nil, fmt.Errorf("revoke previous refresh token: %w", err)
 	}
 
 	return s.issueTokenPair(ctx, user)

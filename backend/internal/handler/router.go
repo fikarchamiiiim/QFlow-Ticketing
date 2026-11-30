@@ -22,6 +22,7 @@ type RouterDeps struct {
 	RateLimiterStore  domain.RateLimiterStore
 	RateLimitKioskMin int
 	RateLimitTrackMin int
+	TrustedProxies    []string
 	Health            *HealthHandler
 	Auth              *AuthHandler
 	Branches          *BranchHandler
@@ -51,7 +52,9 @@ func NewRouter(d RouterDeps) *gin.Engine {
 	}
 
 	r := gin.New()
-	_ = r.SetTrustedProxies(nil)
+	if err := r.SetTrustedProxies(d.TrustedProxies); err != nil && d.Logger != nil {
+		d.Logger.Warn("failed to configure trusted proxies", "error", err)
+	}
 	r.Use(gin.Recovery())
 	r.Use(func(c *gin.Context) {
 		if c.Request.Body != nil {

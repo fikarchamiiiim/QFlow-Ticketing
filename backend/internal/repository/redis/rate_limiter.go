@@ -13,7 +13,7 @@ const rateLimitPrefix = "qflow:rl:"
 
 var rateLimitScript = goredis.NewScript(`
 local current = redis.call("INCR", KEYS[1])
-if current == 1 then
+if current == 1 or redis.call("TTL", KEYS[1]) < 0 then
 	redis.call("EXPIRE", KEYS[1], tonumber(ARGV[1]))
 end
 local ttl = redis.call("TTL", KEYS[1])

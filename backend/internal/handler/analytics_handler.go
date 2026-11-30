@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -53,7 +54,7 @@ func (h *AnalyticsHandler) ExportCSV(c *gin.Context) {
 		return
 	}
 
-	filename := fmt.Sprintf("qflow-analytics-%s-%s-to-%s.csv", branch.Code, fromStr, toStr)
+	filename := fmt.Sprintf("qflow-analytics-%s-%s-to-%s.csv", sanitizeFilenamePart(branch.Code), fromStr, toStr)
 	c.Header("Content-Type", "text/csv; charset=utf-8")
 	c.Header("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
 	c.Status(http.StatusOK)
@@ -92,13 +93,13 @@ func (h *AnalyticsHandler) ExportCSV(c *gin.Context) {
 			completedStr = row.CompletedAt.Format(time.RFC3339)
 		}
 		_ = w.Write([]string{
-			row.QueueDate,
-			row.TicketNumber,
-			row.ServiceCode,
-			row.ServiceName,
-			row.CounterCode,
-			string(row.Priority),
-			string(row.Status),
+			sanitizeCSVCell(row.QueueDate),
+			sanitizeCSVCell(row.TicketNumber),
+			sanitizeCSVCell(row.ServiceCode),
+			sanitizeCSVCell(row.ServiceName),
+			sanitizeCSVCell(row.CounterCode),
+			sanitizeCSVCell(string(row.Priority)),
+			sanitizeCSVCell(string(row.Status)),
 			waitStr,
 			durStr,
 			row.CreatedAt.Format(time.RFC3339),
@@ -107,4 +108,36 @@ func (h *AnalyticsHandler) ExportCSV(c *gin.Context) {
 		})
 	}
 	w.Flush()
+	if err := w.Error(); err != nil {
+		_ = c.Error(err)
+	}
+}
+
+func sanitizeFilenamePart(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for i := 0; i < len(s); i++ {
+		ch := s[i]
+		if (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '-' || ch == '_' {
+			b.WriteByte(ch)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	if b.Len() == 0 {
+		return "branch"
+	}
+	return b.String()
+}
+
+func sanitizeCSVCell(s string) string {
+	if s == "" {
+		return s
+	}
+	switch s[0] {
+	case '=', '+', '-', '@', '\t', '\r':
+		return "'" + s
+	default:
+		return s
+	}
 }

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -64,6 +65,7 @@ func (r *stubUserRepo) Create(_ context.Context, user *domain.User) error {
 }
 
 type stubTokenStore struct {
+	mu     sync.Mutex
 	tokens map[string]uuid.UUID
 }
 
@@ -72,19 +74,26 @@ func newStubTokenStore() *stubTokenStore {
 }
 
 func (s *stubTokenStore) SaveRefreshToken(_ context.Context, jti string, userID uuid.UUID, _ time.Duration) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.tokens[jti] = userID
 	return nil
 }
 
-func (s *stubTokenStore) GetRefreshTokenUserID(_ context.Context, jti string) (uuid.UUID, error) {
+func (s *stubTokenStore) ConsumeRefreshTokenUserID(_ context.Context, jti string) (uuid.UUID, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	id, ok := s.tokens[jti]
 	if !ok {
 		return uuid.Nil, domain.ErrUnauthorized("revoked or missing refresh token")
 	}
+	delete(s.tokens, jti)
 	return id, nil
 }
 
 func (s *stubTokenStore) RevokeRefreshToken(_ context.Context, jti string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	delete(s.tokens, jti)
 	return nil
 }
@@ -208,5 +217,47 @@ func TestAuthService_RefreshAndExpiryAndRevocation(t *testing.T) {
 	}
 	if _, err := svc.Refresh(context.Background(), rotated.RefreshToken); err == nil {
 		t.Fatalf("expected revoked refresh token to be rejected after logout")
+	}
+}
+
+func TestAuthService_ConcurrentRefreshOnlyOneSucceeds(t *testing.T) {
+	hash, _ := bcrypt.GenerateFromPassword([]byte("Secret123!"), bcrypt.MinCost)
+	user := domain.User{
+		ID:           uuid.New(),
+		Username:     "concurrent_admin",
+		FullName:     "Concurrent Admin",
+		PasswordHash: string(hash),
+		Role:         domain.RoleSuperAdmin,
+		IsActive:     true,
+	}
+
+	repo := newStubUserRepo(user)
+	store := newStubTokenStore()
+	svc := NewAuthService(repo, store, "test-jwt-secret-key-32-bytes-min", 15*time.Minute, 24*time.Hour)
+
+	initial, err := svc.Login(context.Background(), "concurrent_admin", "Secret123!")
+	if err != nil {
+		t.Fatalf("login failed: %v", err)
+	}
+
+	const workers = 10
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	successes := 0
+	for range workers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := svc.Refresh(context.Background(), initial.RefreshToken); err == nil {
+				mu.Lock()
+				successes++
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+
+	if successes != 1 {
+		t.Fatalf("expected exactly 1 concurrent refresh to succeed, got %d", successes)
 	}
 }

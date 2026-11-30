@@ -37,6 +37,7 @@ func Error(c *gin.Context, err error) {
 		return
 	}
 
+	_ = c.Error(err)
 	c.JSON(http.StatusInternalServerError, gin.H{
 		"error": gin.H{
 			"code":    domain.ErrCodeInternal,

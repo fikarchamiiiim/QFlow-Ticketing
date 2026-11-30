@@ -154,9 +154,15 @@ func (h *Hub) Shutdown() {
 	for _, c := range all {
 		c.closeSend()
 	}
+	var wg sync.WaitGroup
 	for _, c := range all {
-		c.waitPumps(2 * time.Second)
+		wg.Add(1)
+		go func(cl *Client) {
+			defer wg.Done()
+			cl.waitPumps(2 * time.Second)
+		}(c)
 	}
+	wg.Wait()
 }
 
 func extractBranchIDFromRooms(rooms []string) string {

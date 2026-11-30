@@ -39,8 +39,15 @@ func (s *IdempotencyStore) Get(ctx context.Context, key string) (*domain.CachedH
 	return &cached, nil
 }
 
-func (s *IdempotencyStore) AcquireLock(ctx context.Context, key string, ttl time.Duration) (bool, error) {
-	return s.rdb.SetNX(ctx, idemLockPrefix+key, "1", ttl).Result()
+var releaseIdemLockScript = goredis.NewScript(`
+if redis.call("GET", KEYS[1]) == ARGV[1] then
+	return redis.call("DEL", KEYS[1])
+end
+return 0
+`)
+
+func (s *IdempotencyStore) AcquireLock(ctx context.Context, key, token string, ttl time.Duration) (bool, error) {
+	return s.rdb.SetNX(ctx, idemLockPrefix+key, token, ttl).Result()
 }
 
 func (s *IdempotencyStore) Save(ctx context.Context, key string, resp domain.CachedHTTPResponse, ttl time.Duration) error {
@@ -51,6 +58,6 @@ func (s *IdempotencyStore) Save(ctx context.Context, key string, resp domain.Cac
 	return s.rdb.Set(ctx, idemKeyPrefix+key, payload, ttl).Err()
 }
 
-func (s *IdempotencyStore) ReleaseLock(ctx context.Context, key string) error {
-	return s.rdb.Del(ctx, idemLockPrefix+key).Err()
+func (s *IdempotencyStore) ReleaseLock(ctx context.Context, key, token string) error {
+	return releaseIdemLockScript.Run(ctx, s.rdb, []string{idemLockPrefix + key}, token).Err()
 }

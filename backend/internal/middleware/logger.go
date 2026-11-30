@@ -29,6 +29,20 @@ func StructuredLogger(logger *slog.Logger) gin.HandlerFunc {
 			}
 		}
 
+		if len(c.Errors) > 0 {
+			logger.Error("http_request_error",
+				"request_id", reqID,
+				"branch_id", branchID,
+				"user_id", userID,
+				"method", c.Request.Method,
+				"path", c.Request.URL.Path,
+				"status", c.Writer.Status(),
+				"latency_ms", latencyMs,
+				"error", c.Errors.String(),
+			)
+			return
+		}
+
 		logger.Info("http_request",
 			"request_id", reqID,
 			"branch_id", branchID,

@@ -88,13 +88,17 @@ func main() {
 	if cfg.MQTTBrokerURL != "" {
 		mqttBridge, err = qmqtt.NewBridge(qmqtt.BridgeConfig{
 			BrokerURL: cfg.MQTTBrokerURL,
+			Username:  cfg.MQTTUsername,
+			Password:  cfg.MQTTPassword,
 		}, queueSvc, queueRepo, deviceRepo, iotDedupStore, redisBridge, logger)
 		if err != nil {
 			logger.Warn("MQTT broker unavailable at startup, continuing without IoT bridge", "error", err)
 		}
 	}
+	var mqttConnected func() bool
 	if mqttBridge != nil {
 		queueSvc.SetPublishers(redisBridge, mqttBridge)
+		mqttConnected = mqttBridge.IsConnected
 	} else {
 		queueSvc.SetPublishers(redisBridge, nil)
 	}
@@ -109,7 +113,8 @@ func main() {
 		RateLimiterStore:  rateLimiter,
 		RateLimitKioskMin: cfg.RateLimitKioskMin,
 		RateLimitTrackMin: cfg.RateLimitTrackMin,
-		Health:            handler.NewHealthHandler(db, rdb, cfg.MQTTBrokerURL),
+		TrustedProxies:    cfg.TrustedProxies,
+		Health:            handler.NewHealthHandler(db, rdb, cfg.MQTTBrokerURL, mqttConnected),
 		Auth:              handler.NewAuthHandler(authSvc, int(cfg.JWTRefreshTTL.Seconds()), cfg.CookieSecure),
 		Branches:          handler.NewBranchHandler(branchSvc),
 		Services:          handler.NewServiceHandler(serviceCatalogSvc),

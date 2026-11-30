@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/joho/godotenv"
@@ -18,12 +19,15 @@ type Config struct {
 	RedisAddr         string
 	RedisPassword     string
 	MQTTBrokerURL     string
+	MQTTUsername      string
+	MQTTPassword      string
 	JWTSecret         string
 	JWTAccessTTL      time.Duration
 	JWTRefreshTTL     time.Duration
 	CookieSecure      bool
 	RateLimitKioskMin int
 	RateLimitTrackMin int
+	TrustedProxies    []string
 	OpenAPISpecPath   string
 }
 
@@ -60,12 +64,15 @@ func Load() (*Config, error) {
 		RedisAddr:         getEnv("REDIS_ADDR", "localhost:6380"),
 		RedisPassword:     os.Getenv("REDIS_PASSWORD"),
 		MQTTBrokerURL:     getEnv("MQTT_BROKER_URL", "tcp://localhost:1883"),
+		MQTTUsername:      os.Getenv("MQTT_USERNAME"),
+		MQTTPassword:      os.Getenv("MQTT_PASSWORD"),
 		JWTSecret:         os.Getenv("JWT_SECRET"),
 		JWTAccessTTL:      accessTTL,
 		JWTRefreshTTL:     refreshTTL,
 		CookieSecure:      cookieSecure,
 		RateLimitKioskMin: rateLimitKiosk,
 		RateLimitTrackMin: rateLimitTrack,
+		TrustedProxies:    parseCSVEnv("TRUSTED_PROXIES"),
 		OpenAPISpecPath:   getEnv("OPENAPI_SPEC_PATH", ""),
 	}
 
@@ -125,6 +132,20 @@ func parseBoolEnv(key string, fallback bool) (bool, error) {
 		return false, fmt.Errorf("invalid bool for %s: %w", key, err)
 	}
 	return b, nil
+}
+
+func parseCSVEnv(key string) []string {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return nil
+	}
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			out = append(out, trimmed)
+		}
+	}
+	return out
 }
 
 func parseIntEnv(key string, fallback int) (int, error) {

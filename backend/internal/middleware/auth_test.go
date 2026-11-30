@@ -45,7 +45,7 @@ type mockTokenStore struct{}
 func (m *mockTokenStore) SaveRefreshToken(_ context.Context, _ string, _ uuid.UUID, _ time.Duration) error {
 	return nil
 }
-func (m *mockTokenStore) GetRefreshTokenUserID(_ context.Context, _ string) (uuid.UUID, error) {
+func (m *mockTokenStore) ConsumeRefreshTokenUserID(_ context.Context, _ string) (uuid.UUID, error) {
 	return uuid.Nil, domain.ErrUnauthorized("missing")
 }
 func (m *mockTokenStore) RevokeRefreshToken(_ context.Context, _ string) error { return nil }

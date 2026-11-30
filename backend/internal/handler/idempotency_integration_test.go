@@ -152,7 +152,7 @@ func TestHTTPIdempotency_IssueTicket(t *testing.T) {
 		AuthSvc:          authSvc,
 		DeviceAuthSvc:    deviceAuthSvc,
 		IdempotencyStore: idemStore,
-		Health:           handler.NewHealthHandler(db, rdb, ""),
+		Health:           handler.NewHealthHandler(db, rdb, "", nil),
 		Auth:             handler.NewAuthHandler(authSvc, 3600, false),
 		Queue:            handler.NewQueueHandler(queueSvc),
 	})

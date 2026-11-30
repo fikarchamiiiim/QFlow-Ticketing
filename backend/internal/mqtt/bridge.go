@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	pahomqtt "github.com/eclipse/paho.mqtt.golang"
@@ -41,6 +42,15 @@ type deviceHeartbeatMsg struct {
 	FirmwareVersion string `json:"fw_version"`
 }
 
+const mqttOutboxSize = 256
+
+type outboundPublish struct {
+	topic     string
+	retained  bool
+	topicKind string
+	payload   []byte
+}
+
 // Bridge connects Go services to the Eclipse Mosquitto MQTT broker using Paho MQTT.
 type Bridge struct {
 	client     pahomqtt.Client
@@ -52,6 +62,8 @@ type Bridge struct {
 	logger     *slog.Logger
 	ctx        context.Context
 	cancel     context.CancelFunc
+	outbox     chan outboundPublish
+	wg         sync.WaitGroup
 }
 
 // BridgeConfig configures the backend MQTT client connection.
@@ -88,6 +100,7 @@ func NewBridge(
 		logger:     logger,
 		ctx:        bridgeCtx,
 		cancel:     bridgeCancel,
+		outbox:     make(chan outboundPublish, mqttOutboxSize),
 	}
 
 	opts := pahomqtt.NewClientOptions().
@@ -139,6 +152,9 @@ func NewBridge(
 		return nil, err
 	}
 
+	b.wg.Add(1)
+	go b.runOutbox()
+
 	return b, nil
 }
 
@@ -152,8 +168,48 @@ func (b *Bridge) Close() {
 	if b.cancel != nil {
 		b.cancel()
 	}
+	b.wg.Wait()
 	if b.client != nil {
 		b.client.Disconnect(500)
+	}
+}
+
+func (b *Bridge) runOutbox() {
+	defer b.wg.Done()
+	for {
+		select {
+		case <-b.ctx.Done():
+			return
+		case msg := <-b.outbox:
+			if b.client == nil || !b.client.IsConnected() {
+				continue
+			}
+			tok := b.client.Publish(msg.topic, 1, msg.retained, msg.payload)
+			if !tok.WaitTimeout(3 * time.Second) {
+				b.logger.Warn("MQTT publish timeout", "topic", msg.topic)
+				continue
+			}
+			if tok.Error() != nil {
+				b.logger.Warn("MQTT publish error", "topic", msg.topic, "error", tok.Error())
+				continue
+			}
+			metrics.RecordMQTTMessage("outbound", msg.topicKind)
+		}
+	}
+}
+
+func (b *Bridge) enqueuePublish(msg outboundPublish) error {
+	if b.client == nil || !b.client.IsConnected() {
+		return nil
+	}
+	select {
+	case <-b.ctx.Done():
+		return b.ctx.Err()
+	case b.outbox <- msg:
+		return nil
+	default:
+		b.logger.Warn("MQTT outbox full, dropping publish", "topic", msg.topic)
+		return nil
 	}
 }
 
@@ -166,14 +222,12 @@ func (b *Bridge) PublishCounterDisplay(branchCode, counterCode string, payload d
 	if err != nil {
 		return err
 	}
-	tok := b.client.Publish(CounterDisplayTopic(branchCode, counterCode), 1, true, raw)
-	if !tok.WaitTimeout(3 * time.Second) {
-		return context.DeadlineExceeded
-	}
-	if tok.Error() == nil {
-		metrics.RecordMQTTMessage("outbound", "display")
-	}
-	return tok.Error()
+	return b.enqueuePublish(outboundPublish{
+		topic:     CounterDisplayTopic(branchCode, counterCode),
+		retained:  true,
+		topicKind: "display",
+		payload:   raw,
+	})
 }
 
 // PublishKioskPrint publishes a QoS 1 thermal slip payload to a kiosk printer device.
@@ -185,14 +239,12 @@ func (b *Bridge) PublishKioskPrint(branchCode, deviceUID string, payload domain.
 	if err != nil {
 		return err
 	}
-	tok := b.client.Publish(KioskPrintTopic(branchCode, deviceUID), 1, false, raw)
-	if !tok.WaitTimeout(3 * time.Second) {
-		return context.DeadlineExceeded
-	}
-	if tok.Error() == nil {
-		metrics.RecordMQTTMessage("outbound", "print")
-	}
-	return tok.Error()
+	return b.enqueuePublish(outboundPublish{
+		topic:     KioskPrintTopic(branchCode, deviceUID),
+		retained:  false,
+		topicKind: "print",
+		payload:   raw,
+	})
 }
 
 func (b *Bridge) routeMessage(_ pahomqtt.Client, msg pahomqtt.Message) {
@@ -400,7 +452,9 @@ func (b *Bridge) handleDeviceStatus(ctx context.Context, branchCode, deviceUID s
 
 	now := time.Now().UTC()
 	if b.deviceRepo != nil {
-		_ = b.deviceRepo.UpdatePresence(ctx, deviceUID, status, now, fw, nil)
+		if err := b.deviceRepo.UpdatePresence(ctx, deviceUID, status, now, fw, nil); err != nil {
+			b.logger.Warn("failed to update device presence", "device_uid", deviceUID, "error", err)
+		}
 	}
 
 	b.broadcastDeviceStatus(ctx, branchCode, deviceUID, status, nil)
@@ -425,7 +479,9 @@ func (b *Bridge) handleDeviceHeartbeat(ctx context.Context, branchCode, deviceUI
 
 	now := time.Now().UTC()
 	if b.deviceRepo != nil {
-		_ = b.deviceRepo.UpdatePresence(ctx, deviceUID, domain.DeviceOnline, now, fw, telemetry)
+		if err := b.deviceRepo.UpdatePresence(ctx, deviceUID, domain.DeviceOnline, now, fw, telemetry); err != nil {
+			b.logger.Warn("failed to update device heartbeat presence", "device_uid", deviceUID, "error", err)
+		}
 	}
 
 	b.broadcastDeviceStatus(ctx, branchCode, deviceUID, domain.DeviceOnline, telemetry)
@@ -446,6 +502,10 @@ func (b *Bridge) broadcastDeviceStatus(
 	}
 
 	if b.deviceRepo != nil {
+		if dev, findErr := b.deviceRepo.FindByUID(ctx, deviceUID); findErr == nil && dev != nil && dev.BranchID != branch.ID {
+			b.logger.Warn("rejected cross-branch mqtt device status broadcast", "device_uid", deviceUID, "topic_branch", branchCode)
+			return
+		}
 		if devices, listErr := b.deviceRepo.ListByBranch(ctx, branch.ID); listErr == nil {
 			online := 0
 			for _, d := range devices {

@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -21,12 +22,13 @@ const wsTicketTTL = 30 * time.Second
 
 // WSHandler manages WebSocket handshake tickets, WebSocket upgrades + SNAPSHOT_SYNC, and display snapshots.
 type WSHandler struct {
-	hub           *ws.Hub
-	ticketStore   domain.WSTicketStore
-	authSvc       *service.AuthService
-	deviceAuthSvc *service.DeviceAuthService
-	snapshotSvc   *service.SnapshotService
-	queueSvc      *service.QueueService
+	hub            *ws.Hub
+	ticketStore    domain.WSTicketStore
+	authSvc        *service.AuthService
+	deviceAuthSvc  *service.DeviceAuthService
+	snapshotSvc    *service.SnapshotService
+	queueSvc       *service.QueueService
+	allowedOrigins []string
 }
 
 func NewWSHandler(
@@ -38,12 +40,13 @@ func NewWSHandler(
 	queueSvc *service.QueueService,
 ) *WSHandler {
 	return &WSHandler{
-		hub:           hub,
-		ticketStore:   ticketStore,
-		authSvc:       authSvc,
-		deviceAuthSvc: deviceAuthSvc,
-		snapshotSvc:   snapshotSvc,
-		queueSvc:      queueSvc,
+		hub:            hub,
+		ticketStore:    ticketStore,
+		authSvc:        authSvc,
+		deviceAuthSvc:  deviceAuthSvc,
+		snapshotSvc:    snapshotSvc,
+		queueSvc:       queueSvc,
+		allowedOrigins: middleware.ParseAllowedOrigins(),
 	}
 }
 
@@ -145,6 +148,12 @@ func (h *WSHandler) IssueWSTicket(c *gin.Context) {
 }
 
 func (h *WSHandler) Upgrade(c *gin.Context) {
+	origin := c.GetHeader("Origin")
+	if origin != "" && !middleware.IsOriginAllowed(origin, h.allowedOrigins) {
+		Error(c, domain.ErrForbidden("websocket origin not allowed"))
+		return
+	}
+
 	ticketStr := strings.TrimSpace(c.Query("ticket"))
 	if ticketStr == "" {
 		Error(c, domain.ErrUnauthorized("missing websocket ticket"))
@@ -157,13 +166,12 @@ func (h *WSHandler) Upgrade(c *gin.Context) {
 		return
 	}
 
-	allowedOrigins := middleware.ParseAllowedOrigins()
 	upgrader := ws.NewUpgrader(func(r *http.Request) bool {
-		origin := r.Header.Get("Origin")
-		if origin == "" {
+		reqOrigin := r.Header.Get("Origin")
+		if reqOrigin == "" {
 			return true
 		}
-		return middleware.IsOriginAllowed(origin, allowedOrigins)
+		return middleware.IsOriginAllowed(reqOrigin, h.allowedOrigins)
 	})
 	conn, err := upgrader.Upgrade(c.Writer, c.Request, nil)
 	if err != nil {
@@ -179,11 +187,17 @@ func (h *WSHandler) Upgrade(c *gin.Context) {
 	client.StartPumps()
 
 	// Send initial SNAPSHOT_SYNC immediately after upgrade.
-	if env, err := h.buildSnapshotEvent(c.Request.Context(), ticketPayload); err == nil {
-		if raw, err := json.Marshal(env); err == nil {
-			h.hub.SendToClient(client, raw)
-		}
+	env, err := h.buildSnapshotEvent(c.Request.Context(), ticketPayload)
+	if err != nil {
+		slog.Warn("failed to build initial ws SNAPSHOT_SYNC", "room", ticketPayload.Room, "error", err)
+		return
 	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		slog.Warn("failed to marshal initial ws SNAPSHOT_SYNC", "room", ticketPayload.Room, "error", err)
+		return
+	}
+	h.hub.SendToClient(client, raw)
 }
 
 func (h *WSHandler) GetDisplaySnapshot(c *gin.Context) {

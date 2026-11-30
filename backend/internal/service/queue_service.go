@@ -838,6 +838,9 @@ func (s *QueueService) SkipTicket(ctx context.Context, actor *domain.Actor, tick
 		}
 
 		prevCounterID := ticket.CounterID
+		if fromStatus == domain.StatusHold {
+			ticket.CounterID = nil
+		}
 		ticket.Status = nextStatus
 		ticket.SkippedAt = &nowUTC
 		ticket.UpdatedAt = nowUTC
@@ -1259,6 +1262,9 @@ func (s *QueueService) CancelTicket(ctx context.Context, actor *domain.Actor, ti
 		}
 
 		prevCounterID := ticket.CounterID
+		if fromStatus == domain.StatusHold {
+			ticket.CounterID = nil
+		}
 		ticket.Status = nextStatus
 		ticket.CompletedAt = &nowUTC
 		ticket.UpdatedAt = nowUTC
@@ -1439,10 +1445,15 @@ func (s *QueueService) ensureTicketOperator(ctx context.Context, actor *domain.A
 	}
 	if actor.Role == domain.RoleCounterStaff && ticket.CounterID != nil {
 		counter, err := s.store.FindCounterByID(ctx, *ticket.CounterID)
-		if err == nil && counter != nil {
-			if err := ensureCounterOperator(actor, counter); err != nil {
-				return err
+		if err != nil {
+			var appErr *domain.AppError
+			if errors.As(err, &appErr) && appErr.Code == domain.ErrCodeNotFound {
+				return nil
 			}
+			return err
+		}
+		if err := ensureCounterOperator(actor, counter); err != nil {
+			return err
 		}
 	}
 	return nil

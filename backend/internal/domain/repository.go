@@ -61,7 +61,7 @@ type IoTDedupStore interface {
 // RefreshTokenStore defines Redis operations for refresh token revocation & rotation.
 type RefreshTokenStore interface {
 	SaveRefreshToken(ctx context.Context, jti string, userID uuid.UUID, ttl time.Duration) error
-	GetRefreshTokenUserID(ctx context.Context, jti string) (uuid.UUID, error)
+	ConsumeRefreshTokenUserID(ctx context.Context, jti string) (uuid.UUID, error)
 	RevokeRefreshToken(ctx context.Context, jti string) error
 }
 
@@ -128,9 +128,9 @@ type CachedHTTPResponse struct {
 // IdempotencyStore stores short-lived HTTP idempotency locks and responses in Redis.
 type IdempotencyStore interface {
 	Get(ctx context.Context, key string) (*CachedHTTPResponse, error)
-	AcquireLock(ctx context.Context, key string, ttl time.Duration) (bool, error)
+	AcquireLock(ctx context.Context, key, token string, ttl time.Duration) (bool, error)
 	Save(ctx context.Context, key string, resp CachedHTTPResponse, ttl time.Duration) error
-	ReleaseLock(ctx context.Context, key string) error
+	ReleaseLock(ctx context.Context, key, token string) error
 }
 
 // AnalyticsRepository defines aggregated reporting and export queries per branch.

@@ -26,13 +26,14 @@ func (s *TokenStore) SaveRefreshToken(ctx context.Context, jti string, userID uu
 	return s.rdb.Set(ctx, refreshTokenKeyPrefix+jti, userID.String(), ttl).Err()
 }
 
-func (s *TokenStore) GetRefreshTokenUserID(ctx context.Context, jti string) (uuid.UUID, error) {
-	val, err := s.rdb.Get(ctx, refreshTokenKeyPrefix+jti).Result()
+// ConsumeRefreshTokenUserID atomically retrieves and deletes a refresh token JTI so it can only be rotated once.
+func (s *TokenStore) ConsumeRefreshTokenUserID(ctx context.Context, jti string) (uuid.UUID, error) {
+	val, err := s.rdb.GetDel(ctx, refreshTokenKeyPrefix+jti).Result()
 	if errors.Is(err, goredis.Nil) {
 		return uuid.Nil, domain.ErrUnauthorized("refresh token is invalid or revoked")
 	}
 	if err != nil {
-		return uuid.Nil, fmt.Errorf("read refresh token from redis: %w", err)
+		return uuid.Nil, fmt.Errorf("consume refresh token from redis: %w", err)
 	}
 	userID, err := uuid.Parse(val)
 	if err != nil {

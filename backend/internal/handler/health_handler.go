@@ -2,9 +2,7 @@ package handler
 
 import (
 	"context"
-	"net"
 	"net/http"
-	"net/url"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -17,13 +15,15 @@ type HealthHandler struct {
 	db            *gorm.DB
 	rdb           *goredis.Client
 	mqttBrokerURL string
+	mqttConnected func() bool
 }
 
-func NewHealthHandler(db *gorm.DB, rdb *goredis.Client, mqttBrokerURL string) *HealthHandler {
+func NewHealthHandler(db *gorm.DB, rdb *goredis.Client, mqttBrokerURL string, mqttConnected func() bool) *HealthHandler {
 	return &HealthHandler{
 		db:            db,
 		rdb:           rdb,
 		mqttBrokerURL: mqttBrokerURL,
+		mqttConnected: mqttConnected,
 	}
 }
 
@@ -57,11 +57,11 @@ func (h *HealthHandler) Readyz(c *gin.Context) {
 	}
 
 	if h.mqttBrokerURL != "" {
-		if err := checkMQTTTCP(h.mqttBrokerURL); err != nil {
+		if h.mqttConnected != nil && h.mqttConnected() {
+			checks["mqtt"] = "ok"
+		} else {
 			checks["mqtt"] = "down"
 			healthy = false
-		} else {
-			checks["mqtt"] = "ok"
 		}
 	}
 
@@ -80,20 +80,4 @@ func (h *HealthHandler) Readyz(c *gin.Context) {
 		"status": "ready",
 		"checks": checks,
 	})
-}
-
-func checkMQTTTCP(brokerURL string) error {
-	u, err := url.Parse(brokerURL)
-	if err != nil {
-		return err
-	}
-	host := u.Host
-	if host == "" {
-		host = brokerURL
-	}
-	conn, err := net.DialTimeout("tcp", host, 2*time.Second)
-	if err != nil {
-		return err
-	}
-	return conn.Close()
 }

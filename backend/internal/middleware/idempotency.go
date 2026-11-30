@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/google/uuid"
 	"github.com/qflow/backend/internal/domain"
 )
 
@@ -56,7 +57,8 @@ func IdempotencyMiddleware(store domain.IdempotencyStore) gin.HandlerFunc {
 			return
 		}
 
-		acquired, err := store.AcquireLock(ctx, scopedKey, idempotencyLockTTL)
+		lockToken := uuid.NewString()
+		acquired, err := store.AcquireLock(ctx, scopedKey, lockToken, idempotencyLockTTL)
 		if err != nil {
 			// Degrade gracefully if Redis fails unexpectedly.
 			c.Next()
@@ -64,7 +66,12 @@ func IdempotencyMiddleware(store domain.IdempotencyStore) gin.HandlerFunc {
 		}
 		if !acquired {
 			for range 5 {
-				time.Sleep(40 * time.Millisecond)
+				select {
+				case <-ctx.Done():
+					c.AbortWithStatus(http.StatusRequestTimeout)
+					return
+				case <-time.After(40 * time.Millisecond):
+				}
 				if cached, err := store.Get(ctx, scopedKey); err == nil && cached != nil {
 					replayCached(c, cached)
 					return
@@ -76,7 +83,7 @@ func IdempotencyMiddleware(store domain.IdempotencyStore) gin.HandlerFunc {
 		defer func() {
 			relCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 			defer cancel()
-			_ = store.ReleaseLock(relCtx, scopedKey)
+			_ = store.ReleaseLock(relCtx, scopedKey, lockToken)
 		}()
 
 		capture := &bodyCaptureWriter{ResponseWriter: c.Writer}

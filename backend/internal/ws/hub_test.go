@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -24,9 +25,11 @@ func TestHub_Stress100ClientsAndSlowConsumerEviction(t *testing.T) {
 
 	const numClients = 100
 	clients := make([]*ws.Client, 0, numClients)
-	received := make([]int, numClients)
+	received := make([]atomic.Int64, numClients)
 
 	var wg sync.WaitGroup
+	var readersReady sync.WaitGroup
+	readersReady.Add(numClients)
 	var mu sync.Mutex
 
 	// Connect 100 active fast clients concurrently, each with a reader goroutine draining its channel.
@@ -41,15 +44,15 @@ func TestHub_Stress100ClientsAndSlowConsumerEviction(t *testing.T) {
 			clients = append(clients, c)
 			mu.Unlock()
 			go func() {
+				readersReady.Done()
 				for range ch {
-					mu.Lock()
-					received[idx]++
-					mu.Unlock()
+					received[idx].Add(1)
 				}
 			}()
 		}()
 	}
 	wg.Wait()
+	readersReady.Wait()
 
 	if got := hub.ActiveConnections(); got != numClients {
 		t.Fatalf("expected %d active connections, got %d", numClients, got)
@@ -73,20 +76,14 @@ func TestHub_Stress100ClientsAndSlowConsumerEviction(t *testing.T) {
 	// Verify fast clients received broadcasts
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
-		mu.Lock()
-		cnt := received[0]
-		mu.Unlock()
-		if cnt > 0 {
+		if received[0].Load() > 0 {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	mu.Lock()
-	if received[0] == 0 {
-		mu.Unlock()
+	if received[0].Load() == 0 {
 		t.Fatalf("expected fast client 0 to receive broadcasts")
 	}
-	mu.Unlock()
 
 	// Concurrent unregister of all remaining clients under -race
 	for _, c := range clients {
