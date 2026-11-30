@@ -20,12 +20,13 @@ type CreateCounterInput struct {
 
 // UpdateCounterInput holds fields to update a counter.
 type UpdateCounterInput struct {
-	Code           *string
-	Name           *string
-	Status         *domain.CounterStatus
-	AssignedUserID *uuid.UUID
-	ServiceIDs     []uuid.UUID
-	HasServiceIDs  bool
+	Code              *string
+	Name              *string
+	Status            *domain.CounterStatus
+	AssignedUserID    *uuid.UUID
+	HasAssignedUserID bool
+	ServiceIDs        []uuid.UUID
+	HasServiceIDs     bool
 }
 
 // CounterService manages counters, service assignments, and operational statuses.
@@ -132,7 +133,7 @@ func (s *CounterService) Update(ctx context.Context, actor *domain.Actor, counte
 
 	// counter_staff may only toggle status on an unassigned counter or one assigned to them.
 	if actor.Role == domain.RoleCounterStaff {
-		if in.Code != nil || in.Name != nil || in.AssignedUserID != nil || in.HasServiceIDs {
+		if in.Code != nil || in.Name != nil || in.HasAssignedUserID || in.AssignedUserID != nil || in.HasServiceIDs {
 			return nil, domain.ErrForbidden("counter_staff can only update counter status")
 		}
 		if counter.AssignedUserID != nil && (actor.UserID == nil || *counter.AssignedUserID != *actor.UserID) {
@@ -163,7 +164,7 @@ func (s *CounterService) Update(ctx context.Context, actor *domain.Actor, counte
 		}
 		counter.Status = *in.Status
 	}
-	if in.AssignedUserID != nil {
+	if in.HasAssignedUserID || in.AssignedUserID != nil {
 		if err := s.validateAssignedUser(ctx, counter.BranchID, in.AssignedUserID); err != nil {
 			return nil, err
 		}

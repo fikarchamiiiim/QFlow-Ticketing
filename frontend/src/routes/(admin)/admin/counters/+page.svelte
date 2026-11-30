@@ -1,27 +1,34 @@
 <script lang="ts">
 	import { APIClientError, apiFetch } from '$lib/api/client';
 	import { adminStore } from '$lib/stores/admin.svelte';
-	import type { Counter, CounterStatus, Service } from '$lib/types';
+	import type { Counter, CounterStatus, Service, User } from '$lib/types';
 
 	let counters = $state<Counter[]>([]);
 	let services = $state<Service[]>([]);
+	let users = $state<User[]>([]);
 	let code = $state('');
 	let name = $state('');
+	let assignedUserId = $state('');
 	let selectedServiceIds = $state<string[]>([]);
 	let busy = $state(false);
 	let errorMsg = $state<string | null>(null);
 
 	const serviceNameMap = $derived(new Map(services.map((s) => [s.id, `${s.name} (${s.prefix})`])));
+	const assignableStaff = $derived(
+		users.filter((u) => u.is_active && (u.role === 'counter_staff' || u.role === 'branch_admin'))
+	);
 
 	async function loadData() {
 		const branchId = adminStore.selectedBranchId;
 		if (!branchId) return;
-		const [cnts, svcs] = await Promise.all([
+		const [cnts, svcs, usrs] = await Promise.all([
 			apiFetch<Counter[]>(`/branches/${branchId}/counters`),
-			apiFetch<Service[]>(`/branches/${branchId}/services`)
+			apiFetch<Service[]>(`/branches/${branchId}/services`),
+			apiFetch<User[]>(`/users?branch_id=${encodeURIComponent(branchId)}`)
 		]);
 		counters = cnts;
 		services = svcs;
+		users = usrs;
 	}
 
 	function toggleServiceSelection(id: string) {
@@ -45,11 +52,13 @@
 					code,
 					name,
 					status: 'OPEN',
+					assigned_user_id: assignedUserId || null,
 					service_ids: selectedServiceIds
 				}
 			});
 			code = '';
 			name = '';
+			assignedUserId = '';
 			selectedServiceIds = [];
 			await loadData();
 		} catch (err) {
@@ -67,6 +76,22 @@
 			await loadData();
 		} catch (err) {
 			errorMsg = err instanceof APIClientError ? err.message : 'Gagal memperbarui status loket.';
+		} finally {
+			busy = false;
+		}
+	}
+
+	async function updateCounterAssignment(c: Counter, nextUserId: string) {
+		busy = true;
+		errorMsg = null;
+		try {
+			await apiFetch(`/counters/${c.id}`, {
+				method: 'PATCH',
+				body: { assigned_user_id: nextUserId || null }
+			});
+			await loadData();
+		} catch (err) {
+			errorMsg = err instanceof APIClientError ? err.message : 'Gagal memperbarui petugas loket.';
 		} finally {
 			busy = false;
 		}
@@ -90,7 +115,7 @@
 	{/if}
 
 	<form onsubmit={createCounter} class="space-y-4 rounded-2xl border border-slate-800 bg-slate-900 p-5">
-		<div class="grid gap-3 sm:grid-cols-3">
+		<div class="grid gap-3 sm:grid-cols-4">
 			<input
 				type="text"
 				required
@@ -105,6 +130,15 @@
 				placeholder="Nama Loket (mis. Loket 4 - Lab)"
 				class="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
 			/>
+			<select
+				bind:value={assignedUserId}
+				class="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-emerald-500 focus:outline-none"
+			>
+				<option value="">Unassigned (Semua Petugas)</option>
+				{#each assignableStaff as staff (staff.id)}
+					<option value={staff.id}>{staff.full_name} ({staff.username})</option>
+				{/each}
+			</select>
 			<button
 				type="submit"
 				disabled={busy}
@@ -138,6 +172,7 @@
 					<th class="px-5 py-3">Kode</th>
 					<th class="px-5 py-3">Nama Loket</th>
 					<th class="px-5 py-3">Layanan Terhubung</th>
+					<th class="px-5 py-3">Petugas Assigned</th>
 					<th class="px-5 py-3">Status</th>
 					<th class="px-5 py-3 text-right">Ubah Status</th>
 				</tr>
@@ -155,6 +190,19 @@
 									</span>
 								{/each}
 							</div>
+						</td>
+						<td class="px-5 py-3.5">
+							<select
+								value={c.assigned_user_id ?? ''}
+								disabled={busy}
+								onchange={(e) => updateCounterAssignment(c, (e.currentTarget as HTMLSelectElement).value)}
+								class="rounded-lg border border-slate-700 bg-slate-950 px-2.5 py-1.5 text-xs text-white focus:border-emerald-500 focus:outline-none disabled:opacity-50"
+							>
+								<option value="">Unassigned (Semua Petugas)</option>
+								{#each assignableStaff as staff (staff.id)}
+									<option value={staff.id}>{staff.full_name} ({staff.username})</option>
+								{/each}
+							</select>
 						</td>
 						<td class="px-5 py-3.5">
 							<span

@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onDestroy, onMount } from 'svelte';
+	import { env as publicEnv } from '$env/dynamic/public';
 	import { page } from '$app/state';
 	import { announcer } from '$lib/audio/announcer';
 	import { WSClient } from '$lib/ws/socket.svelte';
@@ -21,9 +22,12 @@
 	);
 
 	const wsClient = new WSClient();
+	const displaySoundEnabled = !['false', '0', 'off', 'no'].includes(
+		(publicEnv.PUBLIC_DISPLAY_SOUND_ENABLED ?? 'true').trim().toLowerCase()
+	);
 
 	let snapshot = $state<DisplaySnapshot | null>(null);
-	let audioUnlocked = $state(false);
+	let audioUnlocked = $state(!displaySoundEnabled);
 	let highlightedTicketID = $state<string | null>(null);
 	let clockStr = $state('');
 
@@ -103,7 +107,7 @@
 			].slice(0, 5);
 
 			triggerHighlight(ticket.id);
-			if (p.play_tts) {
+			if (displaySoundEnabled && p.play_tts) {
 				announcer.enqueue({
 					ticketNumber: ticket.ticket_number,
 					counterName: counterObj.name,

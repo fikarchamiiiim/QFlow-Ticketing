@@ -34,11 +34,17 @@
 	let transferOpen = $state(false);
 
 	const selectedBranch = $derived(branches.find((b) => b.id === selectedBranchId) ?? null);
+	const visibleCounters = $derived.by(() => {
+		if (authStore.user?.role === 'counter_staff') {
+			return counters.filter((c) => !c.assigned_user_id || c.assigned_user_id === authStore.user?.id);
+		}
+		return counters;
+	});
 	const selectedCounterSnap = $derived(
 		snapshot?.counters.find((c) => c.counter.id === selectedCounterId) ?? null
 	);
 	const activeCounter = $derived(
-		selectedCounterSnap?.counter ?? counters.find((c) => c.id === selectedCounterId) ?? null
+		selectedCounterSnap?.counter ?? visibleCounters.find((c) => c.id === selectedCounterId) ?? null
 	);
 	const activeTicket = $derived(selectedCounterSnap?.current_ticket ?? null);
 
@@ -85,9 +91,13 @@
 			snapshot = await apiFetch<DisplaySnapshot>(`/display/${encodeURIComponent(branch.code)}/snapshot`);
 		}
 
-		// Prefer counter assigned to current user
-		const assigned = cnts.find((c) => c.assigned_user_id === authStore.user?.id);
-		const targetCounter = assigned ?? cnts[0] ?? null;
+		// Prefer counter assigned to current user; for counter_staff only allow assigned or unassigned counters
+		const allowed =
+			authStore.user?.role === 'counter_staff'
+				? cnts.filter((c) => !c.assigned_user_id || c.assigned_user_id === authStore.user?.id)
+				: cnts;
+		const assigned = allowed.find((c) => c.assigned_user_id === authStore.user?.id);
+		const targetCounter = assigned ?? allowed[0] ?? null;
 		selectedCounterId = targetCounter?.id ?? '';
 
 		connectWS();
@@ -282,13 +292,13 @@
 		</div>
 
 		<div class="flex flex-wrap items-center gap-3">
-			{#if counters.length > 0}
+			{#if visibleCounters.length > 0}
 				<select
 					value={selectedCounterId}
 					onchange={onCounterChange}
 					class="rounded-xl border border-slate-700 bg-slate-900 px-3.5 py-2 text-sm font-semibold text-white focus:border-emerald-500 focus:outline-none"
 				>
-					{#each counters as c (c.id)}
+					{#each visibleCounters as c (c.id)}
 						<option value={c.id}>{c.name} ({c.code})</option>
 					{/each}
 				</select>
@@ -325,6 +335,10 @@
 
 	{#if loading}
 		<div class="h-64 animate-pulse rounded-3xl bg-slate-900"></div>
+	{:else if visibleCounters.length === 0}
+		<div class="rounded-3xl border border-amber-500/40 bg-amber-500/10 p-6 text-sm text-amber-200">
+			Belum ada loket yang di-assign ke akun Anda atau berstatus unassigned. Silakan hubungi admin cabang.
+		</div>
 	{:else}
 		<div class="grid gap-6 lg:grid-cols-12">
 			<div class="space-y-6 lg:col-span-7">

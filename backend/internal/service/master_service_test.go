@@ -335,4 +335,16 @@ func TestCounterService_MultiServiceAndStaffStatus(t *testing.T) {
 	if _, err := counterSvc.Update(context.Background(), staffActor, created.ID, UpdateCounterInput{Name: &newName}); err == nil {
 		t.Fatalf("expected forbidden error when staff tries to rename counter")
 	}
+
+	// Admin can unassign staff from counter (set assigned_user_id to nil)
+	unassigned, err := counterSvc.Update(context.Background(), adminA, created.ID, UpdateCounterInput{
+		HasAssignedUserID: true,
+		AssignedUserID:    nil,
+	})
+	if err != nil {
+		t.Fatalf("admin unassign counter failed: %v", err)
+	}
+	if unassigned.AssignedUserID != nil {
+		t.Fatalf("expected assigned_user_id to be nil, got %v", unassigned.AssignedUserID)
+	}
 }

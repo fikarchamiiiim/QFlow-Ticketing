@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -27,11 +29,30 @@ type createCounterRequest struct {
 	ServiceIDs     []uuid.UUID           `json:"service_ids"`
 }
 
+type nullableUUID struct {
+	Set   bool
+	Value *uuid.UUID
+}
+
+func (n *nullableUUID) UnmarshalJSON(data []byte) error {
+	n.Set = true
+	if bytes.Equal(bytes.TrimSpace(data), []byte("null")) {
+		n.Value = nil
+		return nil
+	}
+	var id uuid.UUID
+	if err := json.Unmarshal(data, &id); err != nil {
+		return err
+	}
+	n.Value = &id
+	return nil
+}
+
 type updateCounterRequest struct {
 	Code           *string               `json:"code"`
 	Name           *string               `json:"name"`
 	Status         *domain.CounterStatus `json:"status"`
-	AssignedUserID *uuid.UUID            `json:"assigned_user_id"`
+	AssignedUserID nullableUUID          `json:"assigned_user_id"`
 	ServiceIDs     *[]uuid.UUID          `json:"service_ids"`
 }
 
@@ -94,10 +115,11 @@ func (h *CounterHandler) Update(c *gin.Context) {
 	}
 
 	in := service.UpdateCounterInput{
-		Code:           req.Code,
-		Name:           req.Name,
-		Status:         req.Status,
-		AssignedUserID: req.AssignedUserID,
+		Code:              req.Code,
+		Name:              req.Name,
+		Status:            req.Status,
+		AssignedUserID:    req.AssignedUserID.Value,
+		HasAssignedUserID: req.AssignedUserID.Set,
 	}
 	if req.ServiceIDs != nil {
 		in.HasServiceIDs = true
